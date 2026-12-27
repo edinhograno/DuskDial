@@ -1,0 +1,8 @@
+name: Feature / Sugestão
+description: Suggest an idea / Sugira uma ideia
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes: {label: "Idea / Ideia"}
+    validations: {required: true}

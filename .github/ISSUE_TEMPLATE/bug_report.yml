@@ -1,0 +1,22 @@
+name: Bug / Erro
+description: Something does not work / Algo não funciona
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: {label: "DuskDial version / versão", placeholder: "0.1.0"}
+    validations: {required: true}
+  - type: input
+    id: game
+    attributes: {label: "GTA VI + VODKA + ViceHook versions / versões", placeholder: "GTA VI 1.0.2.1, VODKA Continued x.y.z, ViceHook 0.36.0"}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: "What happened? / O que aconteceu?", description: "Steps to reproduce. Attach ViceHook.log and DuskDial.ini if useful (remove personal paths). / Passos para reproduzir; anexe ViceHook.log e DuskDial.ini (sem caminhos pessoais)."}
+    validations: {required: true}
+  - type: checkboxes
+    attributes:
+      label: Checks / Verificações
+      options:
+        - label: "I use a legitimate offline copy of the game / Uso cópia legítima, offline"
+          required: true

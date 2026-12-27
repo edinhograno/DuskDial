@@ -1,0 +1,4 @@
+# Reviews required for workflows, scripts and the updater.
+/.github/      @edinhograno
+/src/updater/  @edinhograno
+/scripts/      @edinhograno

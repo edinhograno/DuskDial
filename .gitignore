@@ -1,0 +1,16 @@
+build/
+deps/
+dist/
+out/
+*.obj
+*.pdb
+*.ilk
+*.user
+.vs/
+*.log
+*.bak
+DuskDial.update/
+.env
+*.key
+*.pem
+.privacy-extra

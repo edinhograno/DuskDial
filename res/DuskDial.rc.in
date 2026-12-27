@@ -1,0 +1,28 @@
+#include <winver.h>
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @DUSKDIAL_RC_VER@
+ PRODUCTVERSION @DUSKDIAL_RC_VER@
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "DuskDial project\0"
+      VALUE "FileDescription", "DuskDial speedometer plugin for ViceHook\0"
+      VALUE "FileVersion", "@DUSKDIAL_VERSION@\0"
+      VALUE "InternalName", "DuskDial\0"
+      VALUE "LegalCopyright", "MIT License\0"
+      VALUE "OriginalFilename", "DuskDial.asi\0"
+      VALUE "ProductName", "DuskDial\0"
+      VALUE "ProductVersion", "@DUSKDIAL_VERSION@\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

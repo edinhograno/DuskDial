@@ -1,0 +1,133 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag must point to a commit on main
+        shell: bash
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::tag commit is not on main"; exit 1; }
+      - name: Validate tag, VERSION, CHANGELOG and update constants
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') { throw "bad tag: $env:TAG" }
+          $v = (Get-Content VERSION -TotalCount 1).Trim()
+          if ("v$v" -ne $env:TAG) { throw "tag $env:TAG != VERSION v$v" }
+          $h = Get-Content src/updater/dd_update_config.h -Raw
+          if ($h -notmatch 'DD_VERSION\s+"([^"]+)"' -or $Matches[1] -ne $v) { throw 'DD_VERSION != VERSION' }
+          $o = [regex]::Match($h, 'DD_REPO_OWNER\s+"([^"]*)"').Groups[1].Value
+          $n = [regex]::Match($h, 'DD_REPO_NAME\s+"([^"]*)"').Groups[1].Value
+          if ("$o/$n" -cne $env:REPO) { throw "DD_REPO_OWNER/NAME ($o/$n) != $env:REPO" }
+          if ($o -match '[<>]' -or $n -match '[<>]') { throw 'placeholder owner/repo' }
+          $k = [regex]::Match($h, 'DD_PUBKEY_0\s+"([0-9a-fA-F]{64})"').Groups[1].Value
+          if (-not $k -or $k -match '^0+$') { throw 'DD_PUBKEY_0 missing or all zero' }
+          ./scripts/extract-notes.ps1 -Version $v | Set-Content notes.md
+      - name: Fetch pinned ViceHook SDK (SHA-256 verified)
+        shell: pwsh
+        run: ./scripts/fetch-sdk.ps1
+      - name: Build Release
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Record toolchain and hashes in notes
+        shell: pwsh
+        run: |
+          $cmake = (cmake --version | Select-Object -First 1)
+          $cl = (Get-ChildItem build -Recurse -Filter CMakeCXXCompiler.cmake | Select-Object -First 1 | Get-Content | Select-String 'CMAKE_CXX_COMPILER_VERSION "').Line
+          $asi = (Get-FileHash build\Release\DuskDial.asi -Algorithm SHA256).Hash.ToLower()
+          Add-Content notes.md "`n---`nSHA-256 of DuskDial.asi: ``$asi```nBuilt on $env:ImageOS / $env:ImageVersion; $cmake; $cl"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-files
+          path: |
+            dist/DuskDial-v*.zip
+            dist/SHA256SUMS.txt
+            notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 10
+    # Protected environment (required reviewer, deployment limited to v* tags) holds DUSKDIAL_SIGNING_KEY. See docs/RELEASING.md.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-files
+      - name: Verify artifact integrity (zip hash and entries) before signing
+        shell: pwsh
+        run: |
+          $v = $env:TAG.Substring(1)
+          $zip = "dist/DuskDial-v$v.zip"
+          if ((Get-ChildItem dist -Filter *.zip).Count -ne 1 -or -not (Test-Path $zip)) { throw 'unexpected zip set' }
+          $expected = (Get-Content dist/SHA256SUMS.txt) | Where-Object { $_ -match '^[0-9a-f]{64}  DuskDial-v' + [regex]::Escape($v) + '\.zip$' }
+          if (@($expected).Count -ne 1) { throw 'SHA256SUMS.txt has no exact line for the zip' }
+          if ($expected.Substring(0,64) -ne (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()) { throw 'zip hash != SHA256SUMS.txt' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $names = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)) | ForEach-Object { try { $_.Entries.FullName | Sort-Object } finally { $_.Dispose() } }
+          $want = 'DuskDial.asi','DuskDial.ini','LICENSE','NOTICE.md','README.md'
+          if (($names -join '|') -cne ($want -join '|')) { throw "unexpected zip entries: $($names -join ', ')" }
+      - name: Sign SHA256SUMS.txt (ed25519, fail closed) and verify with the embedded public key
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.DUSKDIAL_SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then echo "::error::DUSKDIAL_SIGNING_KEY missing: refusing to release unsigned"; exit 1; fi
+          umask 077
+          keyfile="$(mktemp)"; trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$keyfile"
+          openssl pkeyutl -sign -rawin -inkey "$keyfile" -in dist/SHA256SUMS.txt -out dist/SHA256SUMS.txt.sig
+          test "$(wc -c < dist/SHA256SUMS.txt.sig)" -eq 64
+          # public key embedded in the plugin (DD_PUBKEY_0) -> DER SPKI, then verify
+          hex="$(grep -oE 'DD_PUBKEY_0[[:space:]]+"[0-9a-fA-F]{64}"' src/updater/dd_update_config.h | grep -oE '[0-9a-fA-F]{64}')"
+          pub="$(mktemp)"; trap 'rm -f "$keyfile" "$pub"' EXIT
+          printf '302a300506032b6570032100%s' "$hex" | xxd -r -p > "$pub"
+          openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$pub" -in dist/SHA256SUMS.txt -sigfile dist/SHA256SUMS.txt.sig
+      - uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        with:
+          subject-path: |
+            dist/DuskDial-v*.zip
+            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$TAG" in *-beta.*) pre="--prerelease" ;; *) pre="" ;; esac
+          gh release create "$TAG" dist/DuskDial-v*.zip dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig \
+            --title "DuskDial $TAG" --notes-file notes.md $pre --verify-tag
