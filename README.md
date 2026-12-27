@@ -1,5 +1,6 @@
 <p align="center"><picture>
 <source media="(prefers-color-scheme: dark)" srcset="assets/logos/duskdial-lockup-dark.svg">
+<source media="(prefers-color-scheme: light)" srcset="assets/logos/duskdial-lockup-light.svg">
 <img src="assets/logos/duskdial-lockup-light.svg" alt="DuskDial" width="420">
 </picture></p>
 
