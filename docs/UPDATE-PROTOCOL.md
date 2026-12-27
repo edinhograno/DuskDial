@@ -34,4 +34,4 @@ Optional header lines in `SHA256SUMS.txt` (covered by the signature): `# expires
 HTTPS only; hosts `api.github.com`, `github.com`, `objects.githubusercontent.com`; verify the signature on `SHA256SUMS.txt` and the zip's SHA-256 on the same in-memory bytes before extracting; `DuskDial.ini` is never overwritten; release `body` is plain text, truncated, control characters stripped. Any failure leaves the installed version untouched.
 
 ## Install procedure
-Back up `DuskDial.asi` to `DuskDial.asi.bak`, stage in `DuskDial.update\`, replace `DuskDial.asi` atomically, then reload plugins; fallback: rename while loaded, effective at next start. Revert restores the `.bak`.
+Back up `DuskDial.asi` to `DuskDial.asi.old`, stage in `DuskDial.update\`, move the new file in with an atomic replace (rename-while-loaded is allowed on NTFS); the new build is active at the **next game start**. No hot reload of downloaded code. Revert restores the `.old`. All writes to `DuskDial.ini` are atomic (temp file + replace).

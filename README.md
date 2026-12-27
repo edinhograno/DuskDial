@@ -55,7 +55,7 @@ Ao abrir o jogo, o DuskDial consulta se há uma versão nova no GitHub e avisa n
 - **Minhas configurações somem ao atualizar?** Não: `DuskDial.ini` nunca é sobrescrito.
 
 ## Desinstalar
-Apague `DuskDial.asi` (e `DuskDial.ini`, `DuskDial.asi.bak`, pasta `DuskDial.update`) da pasta de mods.
+Apague `DuskDial.asi` (e `DuskDial.ini`, `DuskDial.asi.old`, pasta `DuskDial.update`) da pasta de mods.
 
 ## Segurança e privacidade
 A **única** conexão de rede é a checagem de atualização para `https://api.github.com/repos/edinhograno/DuskDial/releases/latest` (no máximo a cada 6 h; envia só `User-Agent: DuskDial/<versão>`, sem identificação sua, sem telemetria). Para desligar: no `DuskDial.ini`, seção `[Update]`, `check=0`. Detalhes em [docs/UPDATE-PROTOCOL.md](docs/UPDATE-PROTOCOL.md) e [SECURITY.md](SECURITY.md).
@@ -107,7 +107,7 @@ On start DuskDial checks GitHub for a newer release and shows a notice. Open the
 - **Do updates reset my settings?** No, `DuskDial.ini` is never overwritten.
 
 ## Uninstall
-Delete `DuskDial.asi` (plus `DuskDial.ini`, `DuskDial.asi.bak`, `DuskDial.update\`) from the mods folder.
+Delete `DuskDial.asi` (plus `DuskDial.ini`, `DuskDial.asi.old`, `DuskDial.update\`) from the mods folder.
 
 ## Security & privacy
 The **only** network call is the update check to `https://api.github.com/repos/edinhograno/DuskDial/releases/latest` (at most every 6 h; sends only `User-Agent: DuskDial/<version>`; no identifiers, no telemetry). Disable it with `check=0` under `[Update]` in `DuskDial.ini`. See [docs/UPDATE-PROTOCOL.md](docs/UPDATE-PROTOCOL.md) and [SECURITY.md](SECURITY.md).
