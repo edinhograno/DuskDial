@@ -1,4 +1,7 @@
-<p align="center"><img src="assets/logos/duskdial-lockup-dark.svg" alt="DuskDial" width="420"></p>
+<p align="center"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/logos/duskdial-lockup-dark.svg">
+<img src="assets/logos/duskdial-lockup-light.svg" alt="DuskDial" width="420">
+</picture></p>
 
 <p align="center">
 <a href="https://github.com/edinhograno/DuskDial/releases/latest">Download</a> ·
