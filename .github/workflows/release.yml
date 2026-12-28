@@ -57,12 +57,14 @@ jobs:
           $cmake = (cmake --version | Select-Object -First 1)
           $cl = (Get-ChildItem build -Recurse -Filter CMakeCXXCompiler.cmake | Select-Object -First 1 | Get-Content | Select-String 'CMAKE_CXX_COMPILER_VERSION "').Line
           $asi = (Get-FileHash build\Release\DuskDial.asi -Algorithm SHA256).Hash.ToLower()
-          Add-Content notes.md "`n---`nSHA-256 of DuskDial.asi: ``$asi```nBuilt on $env:ImageOS / $env:ImageVersion; $cmake; $cl"
+          $exe = (Get-FileHash (Get-ChildItem dist -Filter DuskDial-Setup-v*.exe | Select-Object -First 1).FullName -Algorithm SHA256).Hash.ToLower()
+          Add-Content notes.md "`n---`nDownload **DuskDial-Setup-$env:TAG.exe** to install (double-click). `DuskDial-v*.zip` is the plugin package used by the in-game updater and for manual install.`nSHA-256 of DuskDial.asi: ``$asi```nSHA-256 of the installer: ``$exe```nBuilt on $env:ImageOS / $env:ImageVersion; $cmake; $cl"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-files
           path: |
             dist/DuskDial-v*.zip
+            dist/DuskDial-Setup-v*.exe
             dist/SHA256SUMS.txt
             notes.md
           if-no-files-found: error
@@ -87,20 +89,40 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-files
-      - name: Verify artifact integrity (zip hash and entries) before signing
+      - name: Verify artifact integrity (asset set, hashes, zip entries, installer contents) before signing
         shell: pwsh
         run: |
           $v = $env:TAG.Substring(1)
           $zip = "dist/DuskDial-v$v.zip"
-          if ((Get-ChildItem dist -Filter *.zip).Count -ne 1 -or -not (Test-Path $zip)) { throw 'unexpected zip set' }
-          $expected = (Get-Content dist/SHA256SUMS.txt) | Where-Object { $_ -match '^[0-9a-f]{64}  DuskDial-v' + [regex]::Escape($v) + '\.zip$' }
-          if (@($expected).Count -ne 1) { throw 'SHA256SUMS.txt has no exact line for the zip' }
-          if ($expected.Substring(0,64) -ne (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()) { throw 'zip hash != SHA256SUMS.txt' }
+          $exe = "dist/DuskDial-Setup-v$v.exe"
+          # exact asset set: plugin zip (in-game updater), installer exe, manifest. Nothing else.
+          $files = (Get-ChildItem dist -File | ForEach-Object Name | Sort-Object) -join '|'
+          $want = (@("DuskDial-Setup-v$v.exe", "DuskDial-v$v.zip", 'SHA256SUMS.txt') | Sort-Object) -join '|'
+          if ($files -cne $want) { throw "unexpected dist files: $files" }
+          # manifest: exactly one hash line per asset, matching the files
+          $lines = @(Get-Content dist/SHA256SUMS.txt | Where-Object { $_ })
+          if ($lines.Count -ne 2) { throw "SHA256SUMS.txt must have exactly 2 lines, has $($lines.Count)" }
+          foreach ($f in $zip, $exe) {
+            $name = Split-Path -Leaf $f
+            $m = @($lines | Where-Object { $_ -cmatch ('^[0-9a-f]{64}  ' + [regex]::Escape($name) + '$') })
+            if ($m.Count -ne 1) { throw "SHA256SUMS.txt has no exact line for $name" }
+            if ($m[0].Substring(0,64) -ne (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()) { throw "$name hash != SHA256SUMS.txt" }
+          }
+          # plugin zip: exact flat entry list (the updater rejects anything else)
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $names = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)) | ForEach-Object { try { $_.Entries.FullName | Sort-Object } finally { $_.Dispose() } }
-          $want = 'DuskDial.asi','DuskDial.ini','LICENSE','NOTICE.md','README.md'
-          if (($names -join '|') -cne ($want -join '|')) { throw "unexpected zip entries: $($names -join ', ')" }
-      - name: Sign SHA256SUMS.txt (ed25519, fail closed) and verify with the embedded public key
+          $za = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          try {
+            $names = $za.Entries.FullName | Sort-Object
+            $wantZip = 'DuskDial.asi','DuskDial.ini','LICENSE','NOTICE.md','README.md'
+            if (($names -join '|') -cne ($wantZip -join '|')) { throw "unexpected zip entries: $($names -join ', ')" }
+            $ms = New-Object IO.MemoryStream; $s = ($za.Entries | Where-Object FullName -ceq 'DuskDial.asi').Open(); $s.CopyTo($ms); $s.Dispose()
+            $zipAsi = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ms.ToArray())).Replace('-','').ToLower()
+          } finally { $za.Dispose() }
+          # installer exe embeds exactly the zip's DuskDial.asi
+          $p = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--asi-hash','--log','asi-hash.txt' -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -ne 0) { throw 'installer exe failed to report its embedded asi hash' }
+          if ((Get-Content asi-hash.txt -TotalCount 1).Trim() -ne $zipAsi) { throw 'installer embeds a different DuskDial.asi than the plugin zip' }
+          Remove-Item asi-hash.txt      - name: Sign SHA256SUMS.txt (ed25519, fail closed) and verify with the embedded public key
         shell: bash
         env:
           SIGNING_KEY: ${{ secrets.DUSKDIAL_SIGNING_KEY }}
@@ -120,6 +142,7 @@ jobs:
         with:
           subject-path: |
             dist/DuskDial-v*.zip
+            dist/DuskDial-Setup-v*.exe
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.txt.sig
       - name: Create GitHub Release
@@ -129,5 +152,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           case "$TAG" in *-beta.*) pre="--prerelease" ;; *) pre="" ;; esac
-          gh release create "$TAG" dist/DuskDial-v*.zip dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig \
+          gh release create "$TAG" dist/DuskDial-v*.zip dist/DuskDial-Setup-v*.exe dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig \
             --title "DuskDial $TAG" --notes-file notes.md $pre --verify-tag

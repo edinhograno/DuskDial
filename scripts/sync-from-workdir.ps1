@@ -5,7 +5,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Work) { throw 'pass -Work <folder that contains plugin\src and branding\logos> or set DUSKDIAL_WORKDIR' }
 $src = Join-Path $Work 'plugin\src'
 if (-not (Test-Path $src)) { throw "not found: $src" }
-robocopy $src (Join-Path $Root 'src') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $src (Join-Path $Root 'src') /MIR /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy src failed ($LASTEXITCODE)" }
 $logos = Join-Path $Work 'branding\logos'
 New-Item -ItemType Directory -Force (Join-Path $Root 'assets\logos') | Out-Null

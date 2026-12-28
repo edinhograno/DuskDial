@@ -25,7 +25,8 @@ Agreed between the Release and Updater roles. Repo: `edinhograno/DuskDial`. Cons
 | Asset | Content |
 |---|---|
 | `DuskDial-vX.Y.Z.zip` | flat entries only: `DuskDial.asi`, `DuskDial.ini`, `README.md`, `LICENSE`, `NOTICE.md`; no folders, no `..`, no absolute paths; `.asi` <= 5 MB |
-| `SHA256SUMS.txt` | `<hex64>  DuskDial-vX.Y.Z.zip`, optionally preceded by signed header lines (below) |
+| `DuskDial-Setup-vX.Y.Z.exe` | player-facing installer (embeds the same `DuskDial.asi`). NOT used by the in-game updater, which requests only `DuskDial-vX.Y.Z.zip` by its constructed name; the exe is listed in the signed manifest so players can verify it |
+| `SHA256SUMS.txt` | one line per asset: `<hex64>  DuskDial-vX.Y.Z.zip` and `<hex64>  DuskDial-Setup-vX.Y.Z.exe`, optionally preceded by signed header lines (below). The updater looks up only the zip line and ignores the others |
 | `SHA256SUMS.txt.sig` (MANDATORY) | raw 64-byte ed25519 over the exact bytes of `SHA256SUMS.txt`; public key embedded as `DD_PUBKEY_0`/`_1` |
 
 Optional header lines in `SHA256SUMS.txt` (covered by the signature): `# expires=<unix>`, `# min_safe_version=X.Y.Z`, `# blocked_versions=a,b`, `# disable_autoupdate=1`.

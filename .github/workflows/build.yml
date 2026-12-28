@@ -36,6 +36,14 @@ jobs:
       - name: Package (dry run)
         shell: pwsh
         run: ./scripts/package.ps1
+      - name: Check dist asset set (plugin zip + installer exe + manifest)
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -TotalCount 1).Trim()
+          $files = (Get-ChildItem dist -File | ForEach-Object Name | Sort-Object) -join '|'
+          $want = (@("DuskDial-Setup-v$v.exe", "DuskDial-v$v.zip", 'SHA256SUMS.txt') | Sort-Object) -join '|'
+          if ($files -cne $want) { throw "unexpected dist files: $files" }
+          if (@(Get-Content dist/SHA256SUMS.txt | Where-Object { $_ }).Count -ne 2) { throw 'SHA256SUMS.txt must have exactly 2 lines' }
       - name: Privacy scan
         shell: pwsh
         run: ./scripts/privacy-scan.ps1
