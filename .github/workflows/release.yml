@@ -122,7 +122,8 @@ jobs:
           $p = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--asi-hash','--log','asi-hash.txt' -Wait -PassThru -WindowStyle Hidden
           if ($p.ExitCode -ne 0) { throw 'installer exe failed to report its embedded asi hash' }
           if ((Get-Content asi-hash.txt -TotalCount 1).Trim() -ne $zipAsi) { throw 'installer embeds a different DuskDial.asi than the plugin zip' }
-          Remove-Item asi-hash.txt      - name: Sign SHA256SUMS.txt (ed25519, fail closed) and verify with the embedded public key
+          Remove-Item asi-hash.txt
+      - name: Sign SHA256SUMS.txt (ed25519, fail closed) and verify with the embedded public key
         shell: bash
         env:
           SIGNING_KEY: ${{ secrets.DUSKDIAL_SIGNING_KEY }}
