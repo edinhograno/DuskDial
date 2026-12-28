@@ -15,7 +15,7 @@ Agreed between the Release and Updater roles. Repo: `edinhograno/DuskDial`. Cons
 - The stable channel never offers pre-releases; the beta channel offers both.
 
 ## Etiquette
-- Auto check at most once per 6 h (`lastcheck` and `etag` kept in `DuskDial.ini`, `[Update]`). `304` = nothing new.
+- Auto check at most once per 6 h (`lastcheck` kept in `DuskDial.ini` `[Update]`; the ETag is kept in memory only). `304` = nothing new.
 - Manual "Check now": at most once per 60 s.
 - HTTP 403/429 or `X-RateLimit-Remaining: 0`: back off 24 h (or to `Retry-After` / `X-RateLimit-Reset` if later).
 - Network failure: silent, retry at the next window. Never block the game thread.
@@ -26,7 +26,7 @@ Agreed between the Release and Updater roles. Repo: `edinhograno/DuskDial`. Cons
 |---|---|
 | `DuskDial-vX.Y.Z.zip` | flat entries only: `DuskDial.asi`, `DuskDial.ini`, `README.md`, `LICENSE`, `NOTICE.md`; no folders, no `..`, no absolute paths; `.asi` <= 5 MB |
 | `SHA256SUMS.txt` | `<hex64>  DuskDial-vX.Y.Z.zip`, optionally preceded by signed header lines (below) |
-| `SHA256SUMS.txt.sig` | detached ed25519 raw 64-byte signature over the exact bytes of `SHA256SUMS.txt`; public key embedded as `DD_PUBKEY_0` (or `_1`) |
+| `SHA256SUMS.txt.sig` (MANDATORY) | raw 64-byte ed25519 over the exact bytes of `SHA256SUMS.txt`; public key embedded as `DD_PUBKEY_0`/`_1` |
 
 Optional header lines in `SHA256SUMS.txt` (covered by the signature): `# expires=<unix>`, `# min_safe_version=X.Y.Z`, `# blocked_versions=a,b`, `# disable_autoupdate=1`.
 
@@ -34,4 +34,4 @@ Optional header lines in `SHA256SUMS.txt` (covered by the signature): `# expires
 HTTPS only; hosts `api.github.com`, `github.com`, `objects.githubusercontent.com`; verify the signature on `SHA256SUMS.txt` and the zip's SHA-256 on the same in-memory bytes before extracting; `DuskDial.ini` is never overwritten; release `body` is plain text, truncated, control characters stripped. Any failure leaves the installed version untouched.
 
 ## Install procedure
-Back up `DuskDial.asi` to `DuskDial.asi.old`, stage in `DuskDial.update\`, move the new file in with an atomic replace (rename-while-loaded is allowed on NTFS); the new build is active at the **next game start**. No hot reload of downloaded code. Revert restores the `.old`. All writes to `DuskDial.ini` are atomic (temp file + replace).
+Back up `DuskDial.asi` to `DuskDial.asi.bak`, stage in `DuskDial.update\`, move the new file in with an atomic replace (rename-while-loaded is allowed on NTFS); the new build is active at the **next game start**. No hot reload of downloaded code. Revert restores the `.bak`. All writes to `DuskDial.ini` are atomic (temp file + replace).

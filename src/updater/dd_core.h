@@ -35,8 +35,8 @@ bool isSafeFlatName(const std::string& name);
 bool isAllowedZipName(const std::string& name);
 // Is URL https://HOST/... with HOST in the list (exact match, no userinfo, no port except none)? Returns host.
 bool urlHostAllowed(const std::string& url, const std::vector<std::string>& hosts, std::string* hostOut = nullptr);
-// Plain text for display: removes control chars (keeps \n), "~x~" game tokens, '%' neutralised, cut to maxBytes at UTF-8 boundary.
-std::string sanitizeNotes(const std::string& s, size_t maxBytes);
+// Plain text for display: drops every '~' and '%', control chars, C1, bidi/zero-width/private-use, invalid UTF-8; max bytes and lines.
+std::string sanitizeNotes(const std::string& s, size_t maxBytes, size_t maxLines = 60);
 
 // ---- SHA256SUMS.txt ---------------------------------------------------------------------------
 struct Sums {
@@ -44,7 +44,7 @@ struct Sums {
     int64_t expires = 0;                 // "# expires=<unix>"   0: none
     bool disableAutoUpdate = false;      // "# disable_autoupdate=1"
     Ver minSafe; bool hasMinSafe = false; // "# min_safe_version=X.Y.Z"
-    std::vector<std::string> blocked;    // "# blocked_versions=1.0.1,1.0.2"
+    std::vector<Ver> blocked;    // "# blocked_versions=1.0.1,1.0.2"
 };
 bool parseSums(const std::string& text, Sums& out);
 const std::string* sumsFind(const Sums& s, const std::string& name);
