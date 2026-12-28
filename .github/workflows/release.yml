@@ -59,7 +59,7 @@ jobs:
           $asi = (Get-FileHash build\Release\DuskDial.asi -Algorithm SHA256).Hash.ToLower()
           $exe = (Get-FileHash (Get-ChildItem dist -Filter DuskDial-Setup-v*.exe | Select-Object -First 1).FullName -Algorithm SHA256).Hash.ToLower()
           Add-Content notes.md "`n---`nDownload **DuskDial-Setup-$env:TAG.exe** to install (double-click). `DuskDial-v*.zip` is the plugin package used by the in-game updater and for manual install.`nSHA-256 of DuskDial.asi: ``$asi```nSHA-256 of the installer: ``$exe```nBuilt on $env:ImageOS / $env:ImageVersion; $cmake; $cl"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
           path: |
