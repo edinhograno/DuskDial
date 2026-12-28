@@ -9,7 +9,7 @@ namespace DuskDial.Setup
         public static readonly string[] DemoStates = {
             "welcome", "search", "u_search", "choose", "choose-none", "confirm", "confirm-update", "confirm-many", "mods_ask", "none_ask", "pick_bad", "pick_bad-decoy", "w_vh", "pre_run",
             "install", "install-modal", "install-multi", "success", "success-multi", "partial", "e_run", "e_hash", "e_write", "e_generic",
-            "u_pick", "u_confirm", "u_confirm-noorig", "u_done", "u_done-noorig", "u_done-wipe", "u_run", "u_fail", "u_none" };
+            "choose-single-maybe", "success-nofolder", "u_pick", "u_confirm", "u_confirm-noorig", "u_done", "u_done-noorig", "u_done-wipe", "u_run", "u_fail", "u_none" };
 
         static List<Game> DemoGames()
         {
@@ -44,6 +44,8 @@ namespace DuskDial.Setup
                 case "install-modal": installList = take(1); Scene.SnapProgress(0, 46); stopDlg = true; screen = "install"; break;
                 case "install-multi": installList = take(3); Scene.SnapProgress(0, 52); screen = "install"; break;
                 case "success": installList = take(1); screen = "success"; break;
+                case "choose-single-maybe": games = DemoGames().GetRange(2, 1); sel.Add(0); screen = "choose"; break;   // one doubtful candidate: subtitle must not claim we marked it
+                case "success-nofolder": installList = take(1); screen = "success"; break;   // after "Abrir pasta" on a folder that no longer exists
                 case "success-multi": installList = take(3); screen = "success"; break;
                 case "partial": installList = take(3); installList[0].Result = new OpResult { Ok = true }; installList[1].Result = new OpResult { Reason = FailReason.Running }; installList[2].Result = new OpResult { Reason = FailReason.Write }; break;
                 case "e_write": errPath = games[2].Mods; installList = take(3); break;
@@ -53,6 +55,7 @@ namespace DuskDial.Setup
             }
             if (st == "success" || st == "success-multi") foreach (Game g in installList) g.Result = new OpResult { Ok = true };
             bool modal = stopDlg; Go(screen); if (modal) { stopDlg = true; Refresh(); }
+            if (st == "success-nofolder") { openMsg = S.T("nofolder"); Refresh(); }
         }
     }
 }
