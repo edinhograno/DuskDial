@@ -1,6 +1,6 @@
 // DuskDial - GTA VI custom speedometer for ViceHook. Design spec: ../preview.html (same keys in config.ini).
-// Draws with drawPoly/drawLine/drawText; speed from GET_ENTITY_SPEED. In-game settings panel (toggle key, default F12):
-// Up/Down row, Left/Right change value, Enter action (color rows: Enter switches H/S/V), PageUp/PageDown or Tab: tab.
+// Draws with drawPoly/drawLine/drawText; speed from GET_ENTITY_SPEED. In-game settings panel (toggle key, default Page Up; Page Up opens AND closes; tabs switch with Tab / Shift+Tab (PgUp/PgDn only when they are not the open key)):
+// Up/Down row, Left/Right change value, Enter action (color rows: Enter switches H/S/V), Tab / Shift+Tab: tab (PageUp/PageDown too when not the open key).
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +59,7 @@ struct Item {
 static const char* kTabs[4] = {"GENERAL", "POSITION", "COLORS", "CONTROLS"};
 static const char* kAnchors = "top-left|top-center|top-right|middle-left|center|middle-right|bottom-left|bottom-center|bottom-right";
 static Item g_items[] = {
+    {"skin", "Skin", 0, K_ENUM, 0, 0, 1, "dusk", 0, 0, "", "dusk"},   // row hidden until kSkins has 2+ entries; options must list the ids of kSkins in order
     {"unit", "Unit", 0, K_ENUM, 0, 1, 1, "kmh|mph", 0, 0, "", "kmh"},
     {"showMph", "Second line (mph/km/h)", 0, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},
     {"ringW", "Ring thickness", 0, K_NUM, 1, 10, 0.5f, nullptr, 4.7f, 0, "", "4.7"},
@@ -68,6 +69,10 @@ static Item g_items[] = {
     {"anchor", "Anchor", 1, K_ENUM, 0, 8, 1, kAnchors, 8, 0, "", "bottom-right"},
     {"offX", "Offset X", 1, K_NUM, -200, 400, 5, nullptr, 20, 0, "", "20"},
     {"offY", "Offset Y", 1, K_NUM, -200, 400, 5, nullptr, 20, 0, "", "20"},
+    {"panAnchor", "Panel anchor", 1, K_ENUM, 0, 9, 1, "auto|top-left|top-center|top-right|middle-left|center|middle-right|bottom-left|bottom-center|bottom-right", 0, 0, "", "auto"},
+    {"panX", "Panel offset X", 1, K_NUM, 0, 800, 8, nullptr, 32, 0, "", "32"},
+    {"panY", "Panel offset Y", 1, K_NUM, 0, 600, 8, nullptr, 32, 0, "", "32"},
+    {"panScale", "Panel size %", 1, K_NUM, 80, 150, 10, nullptr, 100, 0, "", "100"},
     {"ringLow", "Ring low", 2, K_COLOR, 0, 0, 0, nullptr, 0, 0x8f7cf0, "", "#8f7cf0"},
     {"ringMid", "Ring mid", 2, K_COLOR, 0, 0, 0, nullptr, 0, 0xfa53d5, "", "#fa53d5"},
     {"ringHigh", "Ring high", 2, K_COLOR, 0, 0, 0, nullptr, 0, 0xff6a10, "", "#ff6a10"},
@@ -82,15 +87,16 @@ static Item g_items[] = {
     {"hub", "Hub", 2, K_COLOR, 0, 0, 0, nullptr, 0, 0xff7a00, "", "#ff7a00"},
     {"speedText", "Speed text", 2, K_COLOR, 0, 0, 0, nullptr, 0, 0xffffff, "", "#ffffff"},
     {"mphText", "Second line text", 2, K_COLOR, 0, 0, 0, nullptr, 0, 0xffffff, "", "#ffffff"},
-    {"toggleKey", "Keyboard: open panel (Enter, press key)", 3, K_KEY, 0, 0, 0, nullptr, 0, 0, "F12", "F12"},
+    {"toggleKey", "Keyboard: open panel (Enter, press key)", 3, K_KEY, 0, 0, 0, nullptr, 0, 0, "PAGEUP", "PAGEUP"},
     {"padOpen", "Controller: open panel", 3, K_ENUM, 0, 5, 1, "LB+RB+VIEW|LB+RB+Y|LB+RB+LS|LB+RB+RS|LT+RT+VIEW|LS+RS", 0, 0, "", "LB+RB+VIEW"},
     {"padFast", "Controller: hold = x10 step", 3, K_ENUM, 0, 2, 1, "RT|Y|LT", 0, 0, "", "RT"},
-    {"padStick", "Controller: left stick changes values", 3, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},
+    {"padStick", "Controller: left stick changes values", 3, K_BOOL, 0, 1, 1, nullptr, 0, 0, "", "0"},
     {"padHints", "Show button hints", 3, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},
     {"updCheck", "Check on game start", 4, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},
     {"updNotify", "Notify in game", 4, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},
     {"updChannel", "Channel", 4, K_ENUM, 0, 1, 1, "stable|beta", 0, 0, "", "stable"},
     {"lang", "Language", 4, K_ENUM, 0, 1, 1, "pt|en", 0, 0, "", "pt"},
+    {"tipSeen", "First-run tip shown", 9, K_BOOL, 0, 1, 1, nullptr, 0, 0, "", "0"},   // tab 9 = not shown in the panel
 };
 static const int kN = int(sizeof(g_items) / sizeof(g_items[0]));
 static Item* find(const char* k) {
@@ -114,6 +120,7 @@ static void enumName(const Item& it, int idx, char* out, size_t cap) {
     if (n >= cap) n = cap - 1;
     memcpy(out, p, n); out[n] = 0;
 }
+static void enumShow(const Item& it, int idx, char* out, size_t cap);
 static void setDefaults() {
     for (auto& it : g_items) {
         if (it.kind == K_ENUM) it.num = float(enumIndex(it, it.def));
@@ -150,16 +157,20 @@ static unsigned C(const char* k) { return find(k)->rgb; }
 // ---------------------------------------------------------------- keys
 static int keyFromName(const char* s) {
     if (s[0] == 'F' && atoi(s + 1) >= 1 && atoi(s + 1) <= 12) return VK_F1 + atoi(s + 1) - 1;
+    if (!_stricmp(s, "PAGEUP") || !_stricmp(s, "PAGE UP") || !_stricmp(s, "PGUP") || !_stricmp(s, "PRIOR")) return VK_PRIOR;
+    if (!_stricmp(s, "PAGEDOWN") || !_stricmp(s, "PAGE DOWN") || !_stricmp(s, "PGDN") || !_stricmp(s, "NEXT")) return VK_NEXT;
     if (!_stricmp(s, "HOME")) return VK_HOME;
     if (!_stricmp(s, "END")) return VK_END;
     if (!_stricmp(s, "INSERT")) return VK_INSERT;
     if (!_stricmp(s, "DELETE")) return VK_DELETE;
     if (!_stricmp(s, "PAUSE")) return VK_PAUSE;
     if (strlen(s) == 1) return toupper(static_cast<unsigned char>(s[0]));
-    return VK_F12;
+    return VK_PRIOR;   // unknown name: the shipped default
 }
 static void nameFromKey(int vk, char* out, size_t cap) {
     if (vk >= VK_F1 && vk <= VK_F12) sprintf_s(out, cap, "F%d", vk - VK_F1 + 1);
+    else if (vk == VK_PRIOR) strcpy_s(out, cap, "PAGEUP");
+    else if (vk == VK_NEXT) strcpy_s(out, cap, "PAGEDOWN");
     else if (vk == VK_HOME) strcpy_s(out, cap, "HOME");
     else if (vk == VK_END) strcpy_s(out, cap, "END");
     else if (vk == VK_INSERT) strcpy_s(out, cap, "INSERT");
@@ -319,9 +330,14 @@ static unsigned hsv2rgb(float h, float s, float v) {
     else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
     return (unsigned(((r + m) * 255) + .5f) << 16) | (unsigned(((g + m) * 255) + .5f) << 8) | unsigned(((b + m) * 255) + .5f);
 }
+static int g_nSkins = 1;   // set from the skin table; the selector row shows only with 2+ skins
 static int rowsOfTab(int t, int* idx) {
     int n = 0;
-    for (int i = 0; i < kN; ++i) if (g_items[i].tab == t) idx[n++] = i;
+    for (int i = 0; i < kN; ++i) {
+        if (g_items[i].tab != t) continue;
+        if (!strcmp(g_items[i].key, "skin") && g_nSkins < 2) continue;
+        idx[n++] = i;
+    }
     return n;
 }
 // ---- unified actions from keyboard + controller
@@ -330,6 +346,7 @@ enum { PAD_UP = 1, PAD_DOWN = 2, PAD_LEFT = 4, PAD_RIGHT = 8, PAD_START = 0x10, 
 static const unsigned kPadAll = 0xF3FF | VH_PADMASK_LT | VH_PADMASK_RT | VH_PADMASK_LEFT_STICK | VH_PADMASK_RIGHT_STICK;
 struct Act { bool up, down, left, right, enter, back, tabN, tabP, reset, resetAll, undo, any; int fast; int hold; float rsx, rsy; };
 static VhPad g_pad; static bool g_havePad; static unsigned g_prevBtn; static bool g_usingPad;
+static float g_speedKmh, g_openAge; static bool g_openByPad, g_padActive;   // pad is ignored while driving (unless opened by the pad combo) and 400 ms after opening
 static float g_rep[4], g_next[4]; static int g_owner;
 static unsigned comboMask(const char* name) {
     struct E { const char* n; unsigned m; } t[] = {{"LB+RB+VIEW", PAD_LB | PAD_RB | PAD_BACK}, {"LB+RB+Y", PAD_LB | PAD_RB | PAD_Y},
@@ -359,20 +376,26 @@ static Act gather(float dt) {
     const bool shift = keyIsDown(VK_SHIFT);
     a.up = take(VK_UP); a.down = take(VK_DOWN); a.left = take(VK_LEFT); a.right = take(VK_RIGHT);
     a.enter = take(VK_RETURN) || take(VK_SPACE); a.back = take(VK_BACK) || take(VK_ESCAPE);
-    a.tabN = take(VK_NEXT); a.tabP = take(VK_PRIOR);
-    if (take(VK_TAB)) { if (shift) a.up = true; else a.down = true; }
+    {   // tabs: Tab / Shift+Tab always; PgUp/PgDn too unless the open key is PgUp or PgDn (then both are swallowed here: PgDn does nothing, never leaks)
+        const int ok = keyFromName(find("toggleKey")->text); const bool pg = ok == VK_PRIOR || ok == VK_NEXT;
+        const bool pn = take(VK_NEXT), pp = take(VK_PRIOR);
+        if (!pg) { a.tabN = pn; a.tabP = pp; }
+        if (take(VK_TAB)) { if (shift) a.tabP = true; else a.tabN = true; }
+    }
     a.reset = take(VK_DELETE); a.resetAll = take(VK_HOME);
     a.undo = keyIsDown(VK_CONTROL) && take('Z');
     a.any = a.up || a.down || a.left || a.right || a.enter || a.back || a.tabN || a.tabP || a.reset || a.undo || a.resetAll;
     if (shift) a.fast = 1;
     if (a.any) g_usingPad = false;
-    if (g_havePad) {
+    g_padActive = g_havePad && g_openAge > .4f && (g_openByPad || g_speedKmh <= 5.f);
+    if (!g_padActive && g_havePad) g_prevBtn = padButtons();
+    if (g_padActive) {
         const unsigned b = padButtons(), pressed = b & ~g_prevBtn;
         const unsigned dir[4] = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT};
         bool* out[4] = {&a.up, &a.down, &a.left, &a.right};
         const float lx = float(g_pad.thumbLX) / 32767.f, ly = float(g_pad.thumbLY) / 32767.f;
         const bool stick = N("padStick") > .5f;
-        const bool sd[4] = {ly > .6f, ly < -.6f, stick && lx < -.6f, stick && lx > .6f};
+        const bool sd[4] = {stick && ly > .6f, stick && ly < -.6f, stick && lx < -.6f, stick && lx > .6f};
         for (int i = 0; i < 4; ++i) {
             const bool held = (b & dir[i]) || sd[i];
             if (!held) { g_rep[i] = 0; g_next[i] = 0; continue; }
@@ -407,20 +430,20 @@ static bool pt() { return N("lang") < .5f; }
 static const char* itemLabel(const Item& it) {
     struct L { const char* k; const char* p; const char* e; } t[] = {
         {"unit", "Unidade", "Unit"}, {"showMph", "Linha secundária", "Second line"}, {"scale", "Escala", "Scale"}, {"opacity", "Opacidade", "Opacity"},
-        {"smooth", "Suavização da agulha", "Needle smoothing"}, {"ringW", "Espessura do anel", "Ring thickness"}, {"anchor", "Âncora", "Anchor"},
+        {"smooth", "Suavização da agulha", "Needle smoothing"}, {"ringW", "Espessura do anel", "Ring thickness"}, {"anchor", "Âncora", "Anchor"}, {"panAnchor", "Âncora do painel", "Panel anchor"}, {"panX", "Deslocamento X", "Offset X"}, {"panY", "Deslocamento Y", "Offset Y"},
         {"offX", "Deslocamento X", "Offset X"}, {"offY", "Deslocamento Y", "Offset Y"}, {"ringLow", "Anel baixo", "Ring low"}, {"ringMid", "Anel meio", "Ring mid"},
-        {"ringHigh", "Anel alto", "Ring high"}, {"ringBase", "Anel base", "Ring base"}, {"fillLow", "Preenchimento início", "Fill start"}, {"fillHigh", "Preenchimento fim", "Fill end"},
+        {"ringHigh", "Anel alto", "Ring high"}, {"ringBase", "Anel base", "Ring base"}, {"fillLow", "Início", "Start"}, {"fillHigh", "Fim", "End"},
         {"housing", "Corpo", "Housing"}, {"track", "Trilho", "Track"}, {"tick", "Marcas", "Ticks"}, {"labels", "Números da escala", "Scale numbers"},
         {"needle", "Agulha", "Needle"}, {"hub", "Hub", "Hub"}, {"speedText", "Velocidade", "Speed"}, {"mphText", "Linha secundária (texto)", "Second line text"},
-        {"toggleKey", "Teclado: abrir painel", "Keyboard: open panel"}, {"padOpen", "Controle: combo para abrir", "Controller: open combo"}, {"padFast", "Controle: botão ×10", "Controller: ×10 button"},
-        {"padStick", "Controle: analógico esq.", "Controller: left stick"}, {"padHints", "Mostrar dicas", "Show hints"}, {"lang", "Idioma", "Language"}, {"updCheck", "Verificar ao iniciar o jogo", "Check on game start"}, {"updNotify", "Avisar no jogo", "Notify in game"}, {"updChannel", "Canal", "Channel"}};
+        {"toggleKey", "Abrir painel", "Open panel"}, {"padOpen", "Combo no controle", "Controller combo"}, {"padFast", "Botão ×10", "×10 button"}, {"skin", "Skin", "Skin"}, {"panScale", "Tamanho do painel", "Panel size"},
+        {"padStick", "Analógico esquerdo", "Left stick"}, {"padHints", "Mostrar dicas", "Show hints"}, {"lang", "Idioma", "Language"}, {"updCheck", "Verificar ao iniciar o jogo", "Check on game start"}, {"updNotify", "Avisar no jogo", "Notify in game"}, {"updChannel", "Canal", "Channel"}};
     for (auto& e : t) if (!strcmp(e.k, it.key)) return pt() ? e.p : e.e;
     return it.label;
 }
 namespace ui {  // tokens, reference pixels @1080p (scaled by S)
 constexpr unsigned bg0 = 0x150f1e, s1 = 0x2a1240, s2 = 0x341a50, s3 = 0x1e0b33, s4 = 0x432165, bd1 = 0x4a2a74, bd2 = 0x6b4a99;
 constexpr unsigned t1 = 0xffffff, t2 = 0xd9c6ee, t3 = 0xb79bd6, accent = 0xff3fa4, accent2 = 0xff8a1f, onacc = 0x2a1240, cream = 0xfff4e8, danger = 0xff5a6e, success = 0x3ddc97;
-constexpr float panelW = 400, headerH = 64, tabTrackH = 48, tabH = 40, rowH = 44, rowGap = 8, pad = 16, hintH = 40, rad12 = 12, rad20 = 20;
+constexpr float panelW = 420, headerH = 56, tabTrackH = 48, tabH = 40, rowH = 44, rowGap = 8, pad = 16, hintH = 40, rad12 = 12, rad20 = 20;
 constexpr float tTitle = 20, tTab = 14, tRow = 16, tVal = 16, tCap = 16;  // in-game minimum 16px @1080p
 }
 static float g_pxH = 1080.f, g_S = 1.f, g_pk = 1.f;
@@ -452,13 +475,6 @@ static void doUndo() {
     g_lastUndoItem = -1; g_dirtyT = .4f;
     char b[96]; sprintf_s(b, TR("Desfeito: %s", "Undone: %s"), last >= 0 ? itemLabel(g_items[last]) : ""); toast(b, 'i');
 }
-static bool isMod(const Item& it) {
-    if (it.kind == K_COLOR) return it.rgb != unsigned(strtoul(it.def + 1, nullptr, 16));
-    if (it.kind == K_KEY) return strcmp(it.text, it.def) != 0;
-    if (it.kind == K_ENUM) return int(it.num) != enumIndex(it, it.def);
-    return fabsf(it.num - float(atof(it.def))) > 1e-4f;
-}
-static bool tabMod(int t) { for (auto& it : g_items) if (it.tab == t && strcmp(it.key, "lang") && isMod(it)) return true; return false; }
 static void resetItem(Item& it) {
     if (it.kind == K_ENUM) it.num = float(enumIndex(it, it.def));
     else if (it.kind == K_NUM || it.kind == K_BOOL) it.num = float(atof(it.def));
@@ -470,10 +486,10 @@ static void resetScope(int tab /* -1 = all */) {
     ++g_undoGroup;
     for (int i = 0; i < kN; ++i) {
         Item& it = g_items[i];
-        if ((tab >= 0 && it.tab != tab) || !strcmp(it.key, "lang")) continue;
+        if ((tab >= 0 && it.tab != tab) || !strcmp(it.key, "lang") || !strcmp(it.key, "tipSeen")) continue;
         pushUndo(i, g_undoGroup, false); resetItem(it);
     }
-    g_dirtyT = .4f; toast(TR("Voltou ao padrão (Y desfaz)", "Back to defaults (undo available)"), 's');
+    g_dirtyT = .4f; toast(g_usingPad ? TR("Voltou ao padrão · Y desfaz", "Back to defaults · Y undoes") : TR("Voltou ao padrão · Ctrl+Z desfaz", "Back to defaults · Ctrl+Z undoes"), 's');
 }
 static const unsigned kPresets[] = {0xff4376, 0xff7a00, 0xffd23f, 0x3ddc97, 0x2ad4ff, 0x8f7cf0, 0xfa53d5, 0xffffff, 0xb0a6c0, 0x170e1f, 0x382b46, 0xfff4e8};
 static void adjust(int idx, int dir, int fast, int hold, float rsx = 0, float rsy = 0) {
@@ -485,9 +501,10 @@ static void adjust(int idx, int dir, int fast, int hold, float rsx = 0, float rs
     else if (it.kind == K_ENUM) { int n = int(it.mx) + 1; it.num = float((int(it.num) + dir + n) % n); }
     else if (it.kind == K_COLOR) {
         float h, s, v; rgb2hsv(it.rgb, &h, &s, &v);
-        const float k = fast ? 4.f : 1.f;
+        const float k = fast ? 5.f : 1.f;
         if (dir) {
-            if (g_colMode == 0) h = fmodf(h + dir * 6.f * k + 360.f, 360.f);
+            if (g_colMode == 3) { int cur = -1; for (int i = 0; i < 12; ++i) if (kPresets[i] == it.rgb) cur = i; it.rgb = kPresets[(cur < 0 ? (dir > 0 ? 0 : 11) : (cur + dir + 12) % 12)]; saveItem(it); g_dirtyT = .4f; return; }
+            if (g_colMode == 0) h = fmodf(h + dir * 12.f * k + 360.f, 360.f);
             else if (g_colMode == 1) s = fminf(1.f, fmaxf(0.f, s + dir * .04f * k));
             else v = fminf(1.f, fmaxf(0.f, v + dir * .04f * k));
         }
@@ -504,11 +521,14 @@ static int g_actCol;           // focused button in the updates action row
 static float g_scroll;         // body scroll in reference px
 static const int kNumTabs = 5;    // Geral, Posicao, Cores, Controles, Sistema (atualizacoes + idioma + sobre)
 static int leadRows(int tab) { return tab == 4 ? 1 : 0; }
+static bool g_relClosed;   // user pressed 'Fechar' on the ready card
 // Single source of truth: dd::status() (DD_VERSION in dd_update_config.h). Called once per frame.
 static void syncUpd() {
     const dd::UStatus u = dd::status();
     static const int map[] = {U_IDLE, U_DISABLED, U_CHECKING, U_UPTODATE, U_AVAILABLE, U_DOWNLOADING, U_VERIFYING, U_READY, U_FAILED, U_ROLLED};
     g_upd.state = map[int(u.state)];
+    static int prevSt = -1; if (g_upd.state != prevSt) { prevSt = g_upd.state; g_relClosed = false; }
+    if (g_upd.state == U_READY && g_relClosed) g_upd.state = U_UPTODATE;
     g_upd.progress = float(u.progress) / 100.f;
     sprintf_s(g_upd.ver, "v%s", u.current.empty() ? DD_VERSION : u.current.c_str());
     sprintf_s(g_upd.newVer, "%s%s", u.latest.empty() || u.latest[0] == 'v' ? "" : "v", u.latest.c_str());
@@ -537,15 +557,20 @@ static void updPushItem(const Item& it) {   // item changed in the panel -> engi
 }
 static void updCheck() { if (!dd::checkNow()) toast(TR("Aguarde antes de verificar de novo", "Wait before checking again"), 'i'); }
 static const char* groupOf(const char* key) {
-    struct G { const char* k; const char* p; const char* e; } t[] = {{"ringLow", "ANEL", "RING"}, {"fillLow", "PREENCHIMENTO", "FILL"}, {"housing", "CORPO", "BODY"}, {"needle", "PONTEIRO", "NEEDLE"}, {"speedText", "TEXTO", "TEXT"},
+    struct G { const char* k; const char* p; const char* e; } t[] = {{"skin", "ESTILO DO VELOCÍMETRO", "DIAL STYLE"}, {"anchor", "VELOCÍMETRO", "SPEEDOMETER"}, {"panAnchor", "PAINEL", "PANEL"}, {"ringLow", "ANEL", "RING"}, {"fillLow", "PREENCHIMENTO", "FILL"}, {"housing", "CORPO", "BODY"}, {"needle", "PONTEIRO", "NEEDLE"}, {"speedText", "TEXTO", "TEXT"},
         {"toggleKey", "TECLADO", "KEYBOARD"}, {"padOpen", "CONTROLE", "CONTROLLER"}};
     for (auto& e : t) if (!strcmp(e.k, key)) return pt() ? e.p : e.e;
     return nullptr;
 }
 static void panelInput(float dt) {
     int idx[32]; const int ni = rowsOfTab(g_tab, idx), lead = leadRows(g_tab), n = lead + ni + 1;
-    const Act a = gather(dt);
     if (take(VK_F5)) { loadAll(); toast(TR("Configuração recarregada", "Config reloaded"), 's'); }
+    if (g_waitKey == 2) {   // armed: wait until EVERY key is up (the Enter that started the capture must not be read as the new key), dropping stale presses
+        bool held = false; for (int k = 8; k < 0xC0; ++k) if (k != VK_LBUTTON && k != VK_RBUTTON && k != VK_MBUTTON && keyIsDown(k)) { held = true; break; }
+        for (auto& w : g_pressed) w.store(0);
+        if (!held) g_waitKey = 1;
+        return;
+    }
     if (g_waitKey) {
         const int k = anyKey();
         if (k) {
@@ -554,9 +579,10 @@ static void panelInput(float dt) {
         }
         return;
     }
+    const Act a = gather(dt);   // after the key-capture block: gather() would swallow Enter/Esc/PgUp/PgDn/Tab/Del/Home before they could be captured
     if (g_dlg) {
         if (a.left || a.right) g_dlgF ^= 1;
-        if (a.enter) { const int d = g_dlg, yes = g_dlgF; g_dlg = 0; if (yes) resetScope(d == 2 ? -1 : g_tab); }
+        if (a.enter) { const int d = g_dlg, yes = g_dlgF; g_dlg = 0; if (yes) { if (d == 3) dd::installNow(); else if (d == 4) dd::reloadPlugins(); else resetScope(d == 2 ? -1 : g_tab); } }
         else if (a.back) g_dlg = 0;
         return;
     }
@@ -571,11 +597,13 @@ static void panelInput(float dt) {
     if (g_row >= n) g_row = 0;
     if (g_row < lead) {  // updates action row: [Verificar agora] [Atualizar agora]
         if (a.left) g_actCol = 0;
-        if (a.right) g_actCol = g_upd.state == U_AVAILABLE ? 1 : 0;
+        if (a.right) g_actCol = (g_upd.state == U_AVAILABLE || g_upd.state == U_READY || g_upd.state == U_ROLLED) ? 1 : 0;
         if (a.enter) {
             if (g_upd.state == U_DOWNLOADING) toast(TR("Download em andamento", "Download in progress"), 'i');
-            else if (g_actCol == 1 && g_upd.state == U_AVAILABLE) { if (!g_upd.canInstall) toast(TR("Atualização sem chave de assinatura: instalação bloqueada", "Update has no signing key: install blocked"), 'e'); else dd::installNow(); }
+            else if (g_actCol == 1 && g_upd.state == U_AVAILABLE) { if (!g_upd.canInstall) toast(TR("Atualização sem chave de assinatura: instalação bloqueada", "Update has no signing key: install blocked"), 'e'); else { g_dlg = 3; g_dlgF = 0; } }
+            else if (g_actCol == 1 && (g_upd.state == U_READY || g_upd.state == U_ROLLED)) { g_dlg = 4; g_dlgF = 0; }
             else if (g_upd.state == U_FAILED && g_upd.canCheck == false) toast(TR("Aguarde antes de tentar de novo", "Wait before trying again"), 'i');
+            else if (g_actCol == 0 && (g_upd.state == U_READY || g_upd.state == U_ROLLED)) g_relClosed = true;
             else updCheck();
         }
         return;
@@ -589,15 +617,13 @@ static void panelInput(float dt) {
     if (it.kind == K_COLOR && (rsx != 0.f || rsy != 0.f)) adjust(ii, 0, 0, 1, rsx, rsy);
     if (a.enter) {
         if (it.kind == K_COLOR) {
-            if (g_usingPad) { int cur = -1; for (int i = 0; i < 12; ++i) if (kPresets[i] == it.rgb) cur = i; ++g_undoGroup; pushUndo(ii, g_undoGroup, false); it.rgb = kPresets[(cur + 1) % 12]; saveItem(it); g_dirtyT = .4f; }
-            else g_colMode = (g_colMode + 1) % 3;
-        } else if (it.kind == K_KEY) g_waitKey = 1;
+            g_colMode = (g_colMode + 1) % 4;   // Matiz / Saturação / Brilho / Predefinidas: same on keyboard and pad
+        } else if (it.kind == K_KEY) g_waitKey = 2;
         else { adjust(ii, 1, 0, 1); updPushItem(it); }
     }
 }
 
 // ---- drawing the panel
-static float rowHeight(bool focusedColor) { return ui::rowH + (focusedColor ? 44.f : 0.f); }
 static void rrect(float x, float y, float w, float h, unsigned rgb, float a, float rpx) {
     drawGradient(x, y, w, h, pc(rgb, a, g_pk), pc(rgb, a, g_pk), 0, fminf(fy(rpx), h * .5f), 0.f);
 }
@@ -609,48 +635,118 @@ static void circle(float cxp, float cyp, float rpx, uint32_t c) {
     for (int i = 0; i < 24; ++i) { const float t = 2 * kPi * float(i) / 24.f; xy[i * 2] = cxp + cosf(t) * fx(rpx); xy[i * 2 + 1] = cyp + sinf(t) * fy(rpx); }
     drawPoly(xy, 24, c);
 }
-static void txt(const char* s, float x, float ypx_center, float px, unsigned rgb, int align, float k, int font = 0) {
+// A real vector check mark (two round-capped strokes) centred at (cxp,cyp); design-pixel geometry, never a font glyph.
+static void tickMark(float cxp, float cyp, unsigned rgb, float k) {
+    const float p[3][2] = {{-4.6f, .4f}, {-1.4f, 3.8f}, {4.8f, -3.6f}};
+    const float hw = 1.15f;                    // half stroke width in design px (2.3 px stroke)
+    for (int s = 0; s < 2; ++s) {
+        const float dx = p[s + 1][0] - p[s][0], dy = p[s + 1][1] - p[s][1], l = sqrtf(dx * dx + dy * dy), nx = -dy / l * hw, ny = dx / l * hw;
+        const float q[4][2] = {{p[s][0] + nx, p[s][1] + ny}, {p[s + 1][0] + nx, p[s + 1][1] + ny}, {p[s + 1][0] - nx, p[s + 1][1] - ny}, {p[s][0] - nx, p[s][1] - ny}};
+        float xy[8];
+        for (int i = 0; i < 4; ++i) { xy[i * 2] = cxp + fx(q[i][0]); xy[i * 2 + 1] = cyp + fy(q[i][1]); }
+        drawPoly(xy, 4, pc(rgb, 1.f, k * g_pk));
+    }
+    for (int j = 0; j < 3; ++j) {              // round joints and caps
+        float xy[16];
+        for (int i = 0; i < 8; ++i) { const float t = 2 * kPi * float(i) / 8.f; xy[i * 2] = cxp + fx(p[j][0] + cosf(t) * hw); xy[i * 2 + 1] = cyp + fy(p[j][1] + sinf(t) * hw); }
+        drawPoly(xy, 8, pc(rgb, 1.f, k * g_pk));
+    }
+}static void txt(const char* s, float x, float ypx_center, float px, unsigned rgb, int align, float k, int font = 0) {
     drawTextFont(s, x, ypx_center - fy(px) * 0.62f, fy(px), pc(rgb, 1.f, k * g_pk), align, font);
 }
 static void valueText(const Item& it, char* v, size_t cap, bool focused) {
-    if (it.kind == K_ENUM) enumName(it, int(it.num), v, cap);
+    if (it.kind == K_ENUM) enumShow(it, int(it.num), v, cap);
     else if (it.kind == K_BOOL) strcpy_s(v, cap, it.num > .5f ? TR("Ligado", "On") : TR("Desligado", "Off"));
     else if (it.kind == K_NUM) {
-        const char* u = !strcmp(it.key, "scale") || !strcmp(it.key, "opacity") ? "%" : (!strcmp(it.key, "ringW") || it.key[0] == 'o') ? "px" : "";
+        const char* u = !strcmp(it.key, "scale") || !strcmp(it.key, "opacity") || !strcmp(it.key, "panScale") ? "%" : (!strcmp(it.key, "ringW") || it.key[0] == 'o' || !strcmp(it.key, "panX") || !strcmp(it.key, "panY")) ? "px" : "";
         sprintf_s(v, cap, "%g%s", double(it.num), u);
-    } else if (it.kind == K_KEY) strcpy_s(v, cap, g_waitKey && focused ? TR("pressione uma tecla…", "press a key…") : it.text);
+    } else if (it.kind == K_KEY) strcpy_s(v, cap, g_waitKey && focused ? TR("Pressione uma tecla… (Esc cancela)", "Press a key… (Esc cancels)") : !_stricmp(it.text, "PAGEUP") ? "Page Up" : !_stricmp(it.text, "PAGEDOWN") ? "Page Down" : it.text);
     else sprintf_s(v, cap, "#%06x", it.rgb);
+}
+static const char* anchorName(const char* a) {
+    struct A { const char* k; const char* p; const char* e; } t[] = {{"auto", "Automático", "Automatic"}, {"top-left", "Superior esquerdo", "Top left"}, {"top-center", "Superior centro", "Top center"}, {"top-right", "Superior direito", "Top right"},
+        {"middle-left", "Meio esquerdo", "Middle left"}, {"center", "Centro", "Center"}, {"middle-right", "Meio direito", "Middle right"}, {"bottom-left", "Inferior esquerdo", "Bottom left"},
+        {"bottom-center", "Inferior centro", "Bottom center"}, {"bottom-right", "Inferior direito", "Bottom right"}};
+    for (auto& e : t) if (!strcmp(e.k, a)) return pt() ? e.p : e.e;
+    return a;
+}
+static const char* skinName(int i);
+static const char* skinCaption(int i);
+static void drawSkinThumb(int i, float cx, float cy, float diamFrac);   // renders the skin's own draw function at 40 km/h, small
+static void psNames(const char* in, char* out, size_t cap) {   // Xbox token -> PlayStation name, token by token ('+' and ' / ' separators kept)
+    struct M { const char* x; const char* p; } t[] = {{"LB", "L1"}, {"RB", "R1"}, {"LT", "L2"}, {"RT", "R2"}, {"VIEW", "Create"}, {"Y", "Triângulo"}, {"LS", "L3"}, {"RS", "R3"}};
+    out[0] = 0; char tok[16]; size_t k = 0;
+    for (const char* c = in;; ++c) {
+        if (*c && *c != '+' && *c != ' ' && *c != '/') { if (k < sizeof tok - 1) tok[k++] = *c; continue; }
+        tok[k] = 0; k = 0; const char* o = tok;
+        for (auto& m : t) if (!strcmp(tok, m.x)) { o = m.p; break; }
+        strcat_s(out, cap, o);
+        if (!*c) break;
+        const char sep[2] = {*c, 0}; strcat_s(out, cap, sep);
+    }
+}
+static void enumShow(const Item& it, int idx, char* out, size_t cap) {
+    char raw[32]; enumName(it, idx, raw, sizeof raw);
+    char psb[48];
+    if ((!strcmp(it.key, "padOpen") || !strcmp(it.key, "padFast")) && getPadKind() == VH_PAD_PLAYSTATION) { psNames(raw, psb, sizeof psb); strcpy_s(out, cap, psb); return; }
+    const char* d = raw;
+    if (!strcmp(it.key, "anchor") || !strcmp(it.key, "panAnchor")) d = anchorName(raw);
+    else if (!strcmp(it.key, "unit") && !strcmp(raw, "kmh")) d = "km/h";
+    else if (!strcmp(it.key, "updChannel")) d = !strcmp(raw, "stable") ? TR("Estável", "Stable") : "Beta";
+    else if (!strcmp(it.key, "lang")) { raw[0] = char(toupper(static_cast<unsigned char>(raw[0]))); raw[1] = char(toupper(static_cast<unsigned char>(raw[1]))); d = raw; }
+    else if (!strcmp(it.key, "skin")) d = skinName(idx);
+    strcpy_s(out, cap, d);
 }
 static void drawHint(float x, float y, float w, float k) {
     const bool ps = getPadKind() == VH_PAD_PLAYSTATION;
     const bool pad = g_usingPad;
     const char* mv = pad ? "D-pad" : "\xE2\x86\x91\xE2\x86\x93", *ch = pad ? "L/R" : "\xE2\x86\x90\xE2\x86\x92";
-    const char* bk = pad ? (ps ? "O" : "B") : "Esc", *tb = pad ? (ps ? "L1/R1" : "LB/RB") : "PgUp/Dn";
-    const char* cm = pad ? (ps ? "X" : "A") : "Enter", *ok = cm;
-    struct H { const char* g; const char* t; } items[4];
+    const char* bk = pad ? (ps ? "O" : "B") : "Esc", *tb = pad ? (ps ? "L1/R1" : "LB/RB") : "Tab";
+    const char* cm = pad ? (ps ? "X" : "A") : "Enter";
+    char fm[8]; { char nm[8]; Item& f = *find("padFast"); enumName(f, int(f.num), nm, sizeof nm); strcpy_s(fm, pad ? (!_stricmp(nm, "RT") ? (ps ? "R2" : "RT") : !_stricmp(nm, "LT") ? (ps ? "L2" : "LT") : (ps ? "Triângulo" : "Y")) : "Shift"); }
+    struct H { const char* g; const char* t; bool req; } items[6];
     int n = 0;
-    if (g_dlg) { items[n++] = {ch, TR("Mover", "Move")}; items[n++] = {ok, TR("Confirmar", "Confirm")}; items[n++] = {bk, TR("Cancelar", "Cancel")}; }
+    if (g_dlg) { items[n++] = {ch, TR("Mover", "Move"), true}; items[n++] = {cm, TR("Confirmar", "Confirm"), true}; items[n++] = {bk, TR("Cancelar", "Cancel"), true}; }
     else {
-        items[n++] = {mv, TR("Mover", "Move")}; items[n++] = {ch, TR("Alterar", "Change")}; items[n++] = {bk, TR("Voltar", "Back")};
         int idx[32]; const int ni = rowsOfTab(g_tab, idx), lead = leadRows(g_tab);
-        const bool colr = g_row >= lead && g_row - lead < ni && g_items[idx[g_row - lead]].kind == K_COLOR;
-        items[n++] = colr ? H{cm, TR("Modo cor", "Color mode")} : H{tb, TR("Aba", "Tab")};
+        const Item* cur = (g_row >= lead && g_row - lead < ni) ? &g_items[idx[g_row - lead]] : nullptr;
+        const bool colr = cur && cur->kind == K_COLOR, fastable = cur && (cur->kind == K_NUM || colr);
+        items[n++] = {mv, TR("Mover", "Move"), true};   // Mover is required (R17 regression: it was optional and got dropped)
+        items[n++] = {ch, TR("Alterar", "Change"), true};                      // 'Alterar' is never dropped
+        if (fastable) items[n++] = {fm, "\xC3\x97" "10", true};                // Shift x10 / pad fast button
+        items[n++] = colr ? H{cm, TR("Modo", "Mode"), false} : H{tb, TR("Aba", "Tab"), !pad};   // keyboard: Tab is the ONLY tab key, so Aba is required there (pad keeps it optional: LB/RB is obvious)
+        items[n++] = {bk, TR("Voltar", "Back"), true};                          // 'Esc Voltar' is never dropped
+    }
+    // fit on ONE line, never dropping Mover / Alterar / x10 / Esc Voltar: shrink font, gaps and glyph padding level by level; Aba/Modo (optional) goes first;
+    // the last level also hides the *label* of Mover (its glyph stays).
+    struct Lv { float f, gap, gpad, lgap; bool moverLabel; };
+    constexpr int NL = 6;   // R25: two more compact steps (11px, 10.5px) so Mover/Alterar/x10/Aba/Voltar all keep their WORDS on slider and colour rows; hiding the Mover word is the very last resort
+    const Lv lvs[NL] = {{14.f, 14.f, 14.f, 6.f, true}, {13.f, 10.f, 12.f, 5.f, true}, {12.f, 8.f, 10.f, 4.f, true}, {11.f, 6.f, 8.f, 3.f, true}, {10.5f, 5.f, 6.f, 3.f, true}, {10.5f, 5.f, 6.f, 3.f, false}};
+    auto lab = [&](const H& h, int lv) { return (!lvs[lv].moverLabel && h.g == mv) ? "" : h.t; };
+    auto need = [&](const H* it, int cnt, int lv) { float t = fx(12); for (int i = 0; i < cnt; ++i) { const char* l = lab(it[i], lv); t += getTextWidth(it[i].g, fy(lvs[lv].f)) + fx(lvs[lv].gpad) + (l[0] ? fx(lvs[lv].lgap) + getTextWidth(l, fy(lvs[lv].f)) : 0.f) + fx(lvs[lv].gap); } return t; };
+    int cnt = n, lv = 0;
+    const float room = w - fx(8);
+    for (; lv < NL - 1; ++lv) if (need(items, cnt, lv) <= room) break;                 // 1st: shrink through the labelled levels with EVERY item
+    if (lv >= NL - 1) {
+        lv = NL - 2;                                                                    // 2nd: drop optional items (Modo / pad Aba), one by one
+        for (int i = cnt - 1; i >= 0 && need(items, cnt, lv) > room; --i) if (!items[i].req) { for (int j = i; j < cnt - 1; ++j) items[j] = items[j + 1]; --cnt; }
+        if (need(items, cnt, lv) > room) lv = NL - 1;                                   // 3rd: hide the Mover word (glyph stays)
+        if (need(items, cnt, lv) > room) { static bool warned; if (!warned) { warned = true; logLine("DuskDial: hint bar too narrow for the required items"); } }
     }
     rrect(x, y, w, fy(ui::hintH), ui::s2, 1.f, ui::rad12);
-    float cx0 = x + fx(12);
-    for (int i = 0; i < n; ++i) {
-        const float gw = getTextWidth(items[i].g, fy(14.f)) + fx(14), cy0 = y + fy(ui::hintH) * .5f;
-        if (cx0 + gw + fx(6) + getTextWidth(items[i].t, fy(14.f)) > x + w - fx(8)) break;  // keep the bar to one line
+    float cx0 = x + fx(10);
+    for (int i = 0; i < cnt; ++i) {
+        const Lv& L2 = lvs[lv]; const char* l = lab(items[i], lv);
+        const float gw = getTextWidth(items[i].g, fy(L2.f)) + fx(L2.gpad), cy0 = y + fy(ui::hintH) * .5f;
         ring(cx0, cy0 - fy(11), gw, fy(22), ui::cream, 11, 1.5f, k);
-        txt(items[i].g, cx0 + gw * .5f, cy0, 14.f, ui::cream, 1, k);
-        const float tw = getTextWidth(items[i].t, fy(14.f));
-        txt(items[i].t, cx0 + gw + fx(6), cy0, 14.f, ui::t2, 0, k);
-        cx0 += gw + fx(6) + tw + fx(14);
+        txt(items[i].g, cx0 + gw * .5f, cy0, L2.f, ui::cream, 1, k);
+        if (l[0]) { txt(l, cx0 + gw + fx(L2.lgap), cy0, L2.f, ui::t2, 0, k); cx0 += gw + fx(L2.lgap) + getTextWidth(l, fy(L2.f)) + fx(L2.gap); }
+        else cx0 += gw + fx(L2.gap);
     }
 }
 static float updCardH() {
     const bool nv = g_upd.state == U_AVAILABLE || g_upd.state == U_DOWNLOADING || g_upd.state == U_VERIFYING || g_upd.state == U_READY;
-    return 170.f + (nv ? 40.f + 24.f * float(g_upd.noteN > 0 ? g_upd.noteN : 1) + 20.f : 0.f) + (g_upd.state == U_DOWNLOADING || g_upd.state == U_VERIFYING ? 20.f : 0.f);
+    return 184.f + (nv ? 40.f + 24.f * float(g_upd.noteN > 0 ? g_upd.noteN : 1) + 20.f : 0.f) + (g_upd.state == U_DOWNLOADING || g_upd.state == U_VERIFYING ? 20.f : 0.f);
 }
 static void updStatus(char* out, size_t cap, unsigned* rgb) {
     *rgb = ui::t2;
@@ -660,77 +756,142 @@ static void updStatus(char* out, size_t cap, unsigned* rgb) {
     case U_AVAILABLE: sprintf_s(out, cap, TR("Nova versão %s disponível", "New version %s available"), g_upd.newVer); *rgb = ui::accent2; break;
     case U_DOWNLOADING: sprintf_s(out, cap, TR("Baixando… %d%%", "Downloading… %d%%"), int(g_upd.progress * 100)); *rgb = ui::accent; break;
     case U_VERIFYING: strcpy_s(out, cap, TR("Verificando integridade…", "Verifying integrity…")); *rgb = ui::accent; break;
-    case U_READY: strcpy_s(out, cap, TR("Pronto. Reinicie o jogo para aplicar", "Ready. Restart the game to apply")); *rgb = ui::success; break;
+    case U_READY: sprintf_s(out, cap, TR("%s instalada. Reinicie o jogo ou recarregue agora.", "%s installed. Restart the game or reload now."), g_upd.newVer[0] ? g_upd.newVer : "Update"); *rgb = ui::success; break;
     case U_FAILED: sprintf_s(out, cap, TR("Falha: %s. Nada foi alterado.", "Failed: %s. Nothing was changed."), g_upd.reason); *rgb = ui::danger; break;
     case U_ROLLED: sprintf_s(out, cap, TR("Revertido para %s", "Rolled back to %s"), g_upd.ver); *rgb = ui::accent2; break;
     case U_DISABLED: strcpy_s(out, cap, TR("Verificação automática desligada", "Automatic check is off")); *rgb = ui::t3; break;
-    default: strcpy_s(out, cap, TR("Última verificação: nunca", "Last check: never")); break;
+    default: strcpy_s(out, cap, g_upd.last[0] ? TR("Não verificado nesta sessão", "Not checked this session") : TR("Ainda não verificado", "Not checked yet")); break;
     }
 }
+// Row geometry for one tab (reference px). Group label box = 28 + 8 gap, laid out BEFORE the row; the same helper gives the fixed panel height.
+struct Geo { float rowY[40], rowHt[40], hdrY[40]; const char* hdr[40]; float total; int n, lead, ni, idx[32]; };
+constexpr float kChipExtra = 96.f, kPickerH = 130.f, kAboutH = 142.f, kGroupH = 36.f, kPadTestH = 84.f;
+static void tabGeo(int tab, int focusRow, Geo& g) {
+    g.ni = rowsOfTab(tab, g.idx); g.lead = leadRows(tab); g.n = g.lead + g.ni + 1;
+    float yy0 = 6.f;   // top padding so the focus ring of the first row is never clipped
+    for (int i = 0; i < g.n; ++i) {
+        const Item* it = (i >= g.lead && i < g.lead + g.ni) ? &g_items[g.idx[i - g.lead]] : nullptr;
+        g.hdr[i] = it ? groupOf(it->key) : nullptr;
+        if (g.hdr[i]) { g.hdrY[i] = yy0; yy0 += kGroupH; }
+        if (i == g.n - 1 && tab == 4) yy0 += kAboutH;
+        if (i == g.n - 1 && tab == 3) yy0 += kPadTestH;
+        g.rowY[i] = yy0;
+        float h;
+        if (i < g.lead) h = updCardH();
+        else if (i == g.n - 1) h = ui::rowH;
+        else { h = !strcmp(it->key, "skin") ? 88.f : ui::rowH; if (it->kind == K_COLOR && i == focusRow) h += kChipExtra; if (!strcmp(it->key, "anchor")) h += kPickerH; }
+        g.rowHt[i] = h;
+        yy0 += h + ui::rowGap;
+    }
+    g.total = yy0;
+}
+static char g_lastBtn[16]; static unsigned g_testPrev;
+static void padTestUpdate() {   // not gated by the driving/open-age rules: it only reads
+    const unsigned b = padButtons(), pr = b & ~g_testPrev; g_testPrev = b;
+    const bool ps = getPadKind() == VH_PAD_PLAYSTATION;
+    struct N2 { unsigned m; const char* x; const char* p; } t[] = {{PAD_A, "A", "X"}, {PAD_B, "B", "O"}, {PAD_X, "X", "Quadrado"}, {PAD_Y, "Y", "Triângulo"}, {PAD_LB, "LB", "L1"}, {PAD_RB, "RB", "R1"},
+        {PAD_BACK, "View", "Share"}, {PAD_START, "Menu", "Options"}, {PAD_LS, "LS", "L3"}, {PAD_RS, "RS", "R3"}, {PAD_UP, "D-pad ↑", "D-pad ↑"}, {PAD_DOWN, "D-pad ↓", "D-pad ↓"},
+        {PAD_LEFT, "D-pad ←", "D-pad ←"}, {PAD_RIGHT, "D-pad →", "D-pad →"}, {VH_PADMASK_LT, "LT", "L2"}, {VH_PADMASK_RT, "RT", "R2"}};
+    for (auto& e : t) if (pr & e.m) strcpy_s(g_lastBtn, ps ? e.p : e.x);
+}
+static void dashedRect(float x, float y, float w, float h, unsigned rgb) {   // 2px dashed outline; dashes start AND end exactly at the corners (symmetric)
+    const float t = 2.f, gp = 3.f; const uint32_t c = pc(rgb, 1, g_pk);
+    const float wp = w / fx(1), hp = h / fy(1);
+    int nx = int((wp + gp) / (4.f + gp) + .5f); if (nx < 2) nx = 2;
+    int ny = int((hp + gp) / (4.f + gp) + .5f); if (ny < 2) ny = 2;
+    const float dx = (wp - float(nx - 1) * gp) / float(nx), dy = (hp - float(ny - 1) * gp) / float(ny);
+    for (int i = 0; i < nx; ++i) { const float u = float(i) * (dx + gp); drawRect(x + fx(u), y, fx(dx), fy(t), c); drawRect(x + fx(u), y + h - fy(t), fx(dx), fy(t), c); }
+    drawRect(x, y, fx(t), fy(t), c); drawRect(x + w - fx(t), y, fx(t), fy(t), c); drawRect(x, y + h - fy(t), fx(t), fy(t), c); drawRect(x + w - fx(t), y + h - fy(t), fx(t), fy(t), c);   // corner pixels always filled
+    for (int j = 0; j < ny; ++j) { const float v = float(j) * (dy + gp); drawRect(x, y + fy(v), fx(t), fy(dy), c); drawRect(x + w - fx(t), y + fy(v), fx(t), fy(dy), c); }
+}
+static bool g_covers;   // panel rectangle intersects the dial rectangle
 static void drawPanel(float dt) {
+    struct SGuard { float s0; SGuard() : s0(g_S) { g_S = s0 * fminf(1.5f, fmaxf(.8f, N("panScale") / 100.f)); } ~SGuard() { g_S = s0; } } sguard;
     g_openT = fminf(1.f, g_openT + dt / .16f);
+    if (g_havePad) padTestUpdate();
     const float k = g_openT; g_pk = k;
     if (g_dirtyT > 0) g_dirtyT -= dt;
     if (g_toastT > 0) g_toastT -= dt;
     const float PW = fx(ui::panelW);
-    int idx[32]; const int ni = rowsOfTab(g_tab, idx), lead = leadRows(g_tab), n = lead + ni + 1;
-    // row geometry (reference px), with group headers
-    float rowY[40], rowHt[40], hdrY[40]; const char* hdr[40]; float yy0 = 0;
-    for (int i = 0; i < n; ++i) {
-        const Item* it = (i >= lead && i < lead + ni) ? &g_items[idx[i - lead]] : nullptr;
-        hdr[i] = it ? groupOf(it->key) : nullptr;
-        if (hdr[i]) { hdrY[i] = yy0; yy0 += 28.f; }
-        rowY[i] = yy0;
-        rowHt[i] = i < lead ? updCardH() : rowHeight(it && it->kind == K_COLOR && i == g_row);
-        yy0 += rowHt[i] + ui::rowGap;
-    }
-    const float fixedPx = ui::headerH + 16 + ui::tabTrackH + 8 + 8 + ui::hintH + 32;
-    const float maxPx = 0.92f * (g_pxH / g_S);
-    const float contentPx = yy0;
-    const float bodyPx = fminf(contentPx, maxPx - fixedPx);
-    const float totalPx = fixedPx + bodyPx;
-    // keep focused row in view
-    if (g_row < n) {
-        const float top = rowY[g_row] - (hdr[g_row] ? 28.f : 0.f), bot = rowY[g_row] + rowHt[g_row];
-        if (top - g_scroll < 0) g_scroll = top;
-        if (bot - g_scroll > bodyPx) g_scroll = bot - bodyPx;
-    }
-    if (g_scroll > contentPx - bodyPx) g_scroll = fmaxf(0.f, contentPx - bodyPx);
-    if (g_scroll < 0 || contentPx <= bodyPx) g_scroll = 0;
-    const float Hh = fy(totalPx), W = PW;
-    float y0 = (1.f - Hh) / 2.f; if (y0 < fy(12)) y0 = fy(12);
+    Geo G; tabGeo(g_tab, g_row, G);
+    const int lead = G.lead, n = G.n; const int* idx = G.idx;
+    const float* rowY = G.rowY; const float* rowHt = G.rowHt; const float* hdrY = G.hdrY; const char* const* hdr = G.hdr;
+    // panel height = content of the CURRENT tab (min 520, max 88% H, then the body scrolls). Header + tab bar stay put; only the body grows downward.
+    float tall = 0;
+    for (int t = 0; t < kNumTabs; ++t) { Geo T; tabGeo(t, -1, T); tall = fmaxf(tall, T.total + (t == 2 ? kChipExtra : 0.f)); }
+    const float fixedPx = ui::headerH + 12 + ui::tabTrackH + 8 + ui::hintH + 16 + 8;   // body ends 8px above the hint bar (no dark seam band)
+    const float maxPx = 0.88f * (g_pxH / g_S);
+    const float contentPx = G.total;
+    Geo G0; tabGeo(g_tab, -1, G0);   // focus-independent: the panel does not resize when focus enters a colour row
+    (void)G0; (void)tall;
+    // DECISION R19-H: ONE height for every tab, H = clamp(800*S, 520*S, 88% of the screen). Header + tabs on top, hint bar + F5 pinned to the bottom, the body scrolls only if its content is taller.
+    const float wantPx = fminf(maxPx, fmaxf(520.f, 800.f));
+    const float boxPx = wantPx;
+    const float Hwant = fy(wantPx), Hbox = fy(boxPx), W = PW;
+    const float mgx = fx(24), mgy = fy(24);
+    float y0 = (1.f - Hbox) / 2.f;
     // side: use the dial rectangle; prefer left, flip to right when it overlaps, dim when both overlap
     const float dialW = fx(L.dialDiameterOfHeight * N("scale") / 100.f * g_pxH / g_S), dialH = fy(L.dialDiameterOfHeight * N("scale") / 100.f * g_pxH / g_S);
     const float dl = g_cx - dialW / 2, dr = g_cx + dialW / 2, dtp = g_cy - dialH / 2, db = g_cy + dialH / 2;
     const float xl = fx(32), xr = 1.f - PW - fx(32);
-    auto overlaps = [&](float px) { return !(px + PW < dl || px > dr || y0 + Hh < dtp || y0 > db); };
+    auto overlaps = [&](float px) { return !(px + PW < dl || px > dr || y0 + Hwant < dtp || y0 > db); };
     float x0 = xl; float dim = 1.f;
-    if (overlaps(xl)) { if (!overlaps(xr)) x0 = xr; else dim = .85f; }
+    {
+        Item* pa = find("panAnchor");
+        if (int(pa->num) == 0) { if (overlaps(xl)) { if (!overlaps(xr)) x0 = xr; else dim = .85f; } }   // auto: side opposite the dial
+        else {
+            char an[24]; enumName(*pa, int(pa->num), an, sizeof an);
+            const float ox = fx(N("panX")), oy = fy(N("panY"));
+            const bool Lh = strstr(an, "left") != nullptr, Rh = strstr(an, "right") != nullptr, Tv = !strncmp(an, "top", 3), Bv = !strncmp(an, "bottom", 6);
+            x0 = Lh ? ox : Rh ? 1.f - PW - ox : (1.f - PW) / 2.f;
+            y0 = Tv ? oy : Bv ? 1.f - Hwant - oy : (1.f - Hwant) / 2.f;   // explicit anchors dock to the current tab height so top/middle/bottom differ
+        }
+        x0 = fmaxf(mgx, fminf(1.f - PW - mgx, x0));                       // 24px screen margin on every edge
+        y0 = fmaxf(mgy, y0);
+        {   // the VODKA FPS box is NOT scaled with the panel: use raw screen px (box 32..452 x 0..220) + 12px margin
+            const float kx = 452.f / (g_pxH * g_asp), ky = 232.f / g_pxH;
+            if (x0 < kx && y0 < ky) y0 = ky;
+        }   // keep-out: only when the panel actually overlaps the VODKA FPS box (top-left 420x220)
+    }
+    const float Hh = fminf(Hwant, 1.f - y0 - mgy);
+    g_covers = !(x0 + PW < dl || x0 > dr || y0 + Hh < dtp || y0 > db);
+    const float totalPx = Hh * g_pxH / g_S, bodyPx = fmaxf(120.f, totalPx - fixedPx - (g_toastT > 0 ? 52.f : 0.f));   // a toast reserves its own strip under the body
+    // keep focused row in view
+    if (g_row < n) {
+        const float top = rowY[g_row] - (hdr[g_row] ? kGroupH : 0.f), bot = rowY[g_row] + rowHt[g_row];
+        if (top - g_scroll < 6.f) g_scroll = top - 6.f;
+        if (bot - g_scroll > bodyPx - 6.f) g_scroll = bot - bodyPx + 6.f;
+    }
+    if (g_scroll > contentPx - bodyPx) g_scroll = fmaxf(0.f, contentPx - bodyPx);
+    if (g_scroll < 0 || contentPx <= bodyPx) g_scroll = 0;
     const float slide = (1.f - k) * fx(16); x0 += (x0 < .5f ? slide : -slide);
     g_pk = k * dim;
-    rrect(x0, y0, W, Hh, ui::s1, .94f, ui::rad20);
+    rrect(x0, y0, W, Hh, ui::s1, .98f, ui::rad20);
     ring(x0, y0, W, Hh, ui::bd1, ui::rad20, 1.f, 1.f);
-    // header: gradient + brand lockup (mark + wordmark, one 2x texture on the brand dark pill)
-    drawGradient(x0, y0, W, fy(ui::headerH), pc(0x7a2f9e, 1, g_pk), pc(0xe0507a, 1, g_pk), 1, fy(ui::rad20), 0.f);
-    drawRect(x0, y0 + fy(ui::headerH - 2), W, fy(2), pc(ui::accent2, 1, g_pk));
-    if (g_logoTex >= 0) drawImage(g_logoTex, x0 + fx(16), y0 + fy(14), fx(139), fy(36), g_pk);
-    if (g_upd.state == U_AVAILABLE) {
-        char vb[32]; sprintf_s(vb, "%s \xE2\x86\x91", g_upd.newVer[0] ? g_upd.newVer : "v?");
-        const float cw2 = getTextWidth(vb, fy(14.f)) + fx(28);
-        const float scw = getTextWidth(TR("Não salvo", "Unsaved"), fy(14.f)) + fx(32);
-        const float cxp2 = x0 + W - scw - fx(16) - cw2 - fx(8), cyp2 = y0 + fy(32);
-        rrect(cxp2, cyp2 - fy(12), cw2, fy(24), ui::accent2, .35f, 12);
-        circle(cxp2 + fx(12), cyp2, 4, pc(ui::accent2, 1, g_pk)); txt(vb, cxp2 + fx(22), cyp2, 14.f, ui::t1, 0, 1.f);
-    }
+    ring(x0 - fx(1), y0 - fy(1), W + fx(2), Hh + fy(2), ui::bd1, ui::rad20 + 1, 1.f, .35f);   // 1px alpha feather: softens the corner arc
+    // header v2 (ui-standards sec.11): flat 56px plum gradient, 3px violet->pink top edge, lockup directly on the surface, chips right
+    clipBegin(x0, y0, W, fy(ui::headerH));   // both shapes are taller than the clip, so only the top (with the 20px corner arc) shows
+    drawGradient(x0, y0, W, fy(ui::headerH + 40), pc(0xa23fe0, 1, g_pk), pc(0xff3fa4, 1, g_pk), 1, fy(ui::rad20), 0.f);          // accent = the rounded outline top
+    drawGradient(x0, y0 + fy(3), W, fy(ui::headerH + 40), pc(0x341654, 1, g_pk), pc(0x2a1240, 1, g_pk), 0, fy(ui::rad20 - 2), 0.f);   // plum body, concentric inner arc
+    clipEnd();
+    drawRect(x0 + fx(16), y0 + fy(ui::headerH - 1), W - fx(32), fy(1), pc(ui::bd1, 1, g_pk));   // hairline inset to the row x
+    if (g_logoTex >= 0) drawImage(g_logoTex, x0 + fx(20), y0 + fy(14), fx(124), fy(32), g_pk);   // 2x texture drawn at an exact 124x32 / integer offset
     {
-        const bool dirty = g_dirtyT > 0; const char* s = dirty ? TR("Não salvo", "Unsaved") : TR("Salvo ✓", "Saved ✓");
-        const float cw = getTextWidth(s, fy(14.f)) + fx(32), cxp = x0 + W - cw - fx(16), cyp = y0 + fy(32);
-        rrect(cxp, cyp - fy(12), cw, fy(24), ui::bg0, .55f, 12);
-        circle(cxp + fx(12), cyp, 4, pc(dirty ? ui::accent2 : ui::success, 1, g_pk));
-        txt(s, cxp + fx(22), cyp, 14.f, ui::t1, 0, 1.f);
+        const float cyp = y0 + fy(3 + (ui::headerH - 3) / 2);
+        const bool dirty = g_dirtyT > 0; const char* sv = dirty ? TR("Não salvo", "Unsaved") : TR("Salvo", "Saved");
+        const float cw = getTextWidth(sv, fy(12.f)) + fx(34), cxp = x0 + W - cw - fx(20);
+        ring(cxp, cyp - fy(12), cw, fy(24), ui::bd1, 12, 1.f, 1.f);
+        circle(cxp + fx(12), cyp, 3, pc(dirty ? 0xff8a1f : ui::success, 1, g_pk));
+        txt(sv, cxp + fx(22), cyp, 12.f, ui::t2, 0, 1.f);
+        if (g_upd.state == U_AVAILABLE) {
+            char vb[32]; sprintf_s(vb, "%s \xE2\x86\x91", g_upd.newVer[0] ? g_upd.newVer : "v?");
+            const float cw2 = getTextWidth(vb, fy(12.f)) + fx(34), cx2 = cxp - fx(8) - cw2;
+            rrect(cx2, cyp - fy(12), cw2, fy(24), 0x432165, 1.f, 12); ring(cx2, cyp - fy(12), cw2, fy(24), ui::bd2, 12, 1.f, 1.f);
+            circle(cx2 + fx(12), cyp, 3, pc(0xff8a1f, 1, g_pk)); txt(vb, cx2 + fx(22), cyp, 12.f, 0xfff4e8, 0, 1.f);
+        }
     }
     const char* tabs[kNumTabs] = {TR("Geral", "General"), TR("Posição", "Position"), TR("Cores", "Colors"), TR("Controles", "Controls"), TR("Sistema", "System")};
-    float yy = y0 + fy(ui::headerH + 16);
+    float yy = y0 + fy(ui::headerH + 12);
     const float tx = x0 + fx(16), tw = W - fx(32);
     rrect(tx, yy, tw, fy(ui::tabTrackH), ui::s3, 1.f, 999);
     const float cw = (tw - fx(8)) / float(kNumTabs);
@@ -738,8 +899,8 @@ static void drawPanel(float dt) {
         const float cxp = tx + fx(4) + cw * float(t);
         if (t == g_tab) rrect(cxp, yy + fy(4), cw, fy(ui::tabH), ui::cream, 1.f, 999);
         txt(tabs[t], cxp + cw * .5f, yy + fy(ui::tabTrackH * .5f), 12.5f, t == g_tab ? ui::onacc : ui::t2, 1, 1.f);
-        const bool dot = (t == 4 && (g_upd.state == U_AVAILABLE || g_upd.state == U_READY)) || (t != 4 && tabMod(t));
-        if (dot) circle(cxp + cw - fx(10), yy + fy(11), 4, pc(ui::accent2, 1, g_pk));
+        const bool dot = t == 4 && (g_upd.state == U_AVAILABLE || g_upd.state == U_READY);
+        if (dot) circle(cxp + cw * .5f + getTextWidth(tabs[t], fy(12.5f)) * .5f + fx(10), yy + fy(ui::tabTrackH * .5f), 3, pc(ui::accent2, 1, g_pk));
     }
     yy += fy(ui::tabTrackH + 8);
     const float bodyTop = yy, bodyH = fy(bodyPx);
@@ -749,7 +910,20 @@ static void drawPanel(float dt) {
         const Item* it = (!isAct && !isLead) ? &g_items[idx[i - lead]] : nullptr;
         const float rh = rowHt[i];
         const float rx = x0 + fx(16), rw = W - fx(32), rY = bodyTop + fy(rowY[i] - g_scroll), hh = fy(ui::rowH);
-        if (hdr[i]) txt(hdr[i], rx + fx(4), bodyTop + fy(hdrY[i] - g_scroll + 20), 12.f * 1.34f, ui::t3, 0, 1.f);
+        if (hdr[i]) {
+            txt(hdr[i], rx + fx(4), bodyTop + fy(hdrY[i] - g_scroll + 14), 14.f, ui::t3, 0, 1.f);
+            if (it && !strcmp(it->key, "padOpen")) {
+                const char* ps = g_havePad ? (getPadKind() == VH_PAD_PLAYSTATION ? TR("Controle: PlayStation", "Controller: PlayStation") : TR("Controle: Xbox", "Controller: Xbox")) : TR("Controle: não detectado", "Controller: not detected");
+                txt(ps, rx + rw - fx(4), bodyTop + fy(hdrY[i] - g_scroll + 14), 14.f, ui::t3, 2, 1.f);
+                circle(rx + rw - fx(4) - getTextWidth(ps, fy(14.f)) - fx(10), bodyTop + fy(hdrY[i] - g_scroll + 14), 3, pc(g_havePad ? ui::t2 : ui::bd2, 1, g_pk));
+            }
+            if (it && !strcmp(it->key, "panAnchor") && g_covers) {
+                const char* wtxt = TR("Cobre o velocímetro", "Covers the speedometer");
+                const float ww = getTextWidth(wtxt, fy(12.f)) + fx(26), wx = rx + rw - ww, wy = bodyTop + fy(hdrY[i] - g_scroll + 14);
+                rrect(wx, wy - fy(11), ww, fy(22), ui::accent2, .22f, 11); ring(wx, wy - fy(11), ww, fy(22), ui::accent2, 11, 1.f, 1.f);
+                circle(wx + fx(11), wy, 3, pc(ui::accent2, 1, g_pk)); txt(wtxt, wx + fx(19), wy, 12.f, ui::t1, 0, 1.f);
+            }
+        }
         if (isLead) {   // updates: version card + status + new-version card + progress + action buttons
             rrect(rx, rY, rw, fy(rh), ui::s2, 1.f, ui::rad12); ring(rx, rY, rw, fy(rh), ui::bd1, ui::rad12, 1.f, 1.f);
             float ly = 18.f;
@@ -757,8 +931,9 @@ static void drawPanel(float dt) {
             txt(g_upd.ver, rx + fx(16), rY + fy(ly + 28), 22.f, ui::t1, 0, 1.f, g_fontTitle); ly += 62;
             char sb[96]; unsigned sc; updStatus(sb, sizeof sb, &sc);
             circle(rx + fx(26), rY + fy(ly), 10, pc(sc, 1, g_pk));
-            txt(g_upd.state == U_UPTODATE || g_upd.state == U_READY ? "v" : g_upd.state == U_FAILED ? "!" : g_upd.state == U_AVAILABLE ? "^" : g_upd.state == U_CHECKING ? "." : "·", rx + fx(26), rY + fy(ly), 16.f, ui::onacc, 1, 1.f);
-            txt(sb, rx + fx(44), rY + fy(ly), 16.f, sc == ui::t2 ? ui::t1 : sc, 0, 1.f); ly += 26;
+            if (g_upd.state == U_UPTODATE || g_upd.state == U_READY) tickMark(rx + fx(26), rY + fy(ly), ui::onacc, 1.f);   // status glyph: drawn check, not a letter
+            else txt(g_upd.state == U_FAILED ? "!" : g_upd.state == U_AVAILABLE ? "^" : g_upd.state == U_CHECKING ? "." : "·", rx + fx(26), rY + fy(ly), 16.f, ui::onacc, 1, 1.f);
+            txt(sb, rx + fx(44), rY + fy(ly), 16.f, (g_upd.state == U_UPTODATE || g_upd.state == U_READY) ? ui::t2 : sc == ui::t2 ? ui::t1 : sc, 0, 1.f); ly += 26;   // success status text stays lilac; only the check glyph is green (brand rule D6)
             const bool nv = g_upd.state == U_AVAILABLE || g_upd.state == U_DOWNLOADING || g_upd.state == U_VERIFYING || g_upd.state == U_READY;
             if (nv) {
                 const float nh = 40.f + 24.f * float(g_upd.noteN > 0 ? g_upd.noteN : 1) + 20.f;
@@ -775,32 +950,63 @@ static void drawPanel(float dt) {
                 else { const float ph = fmodf(float(GetTickCount64() % 1200) / 1200.f, 1.f), bw = (rw - fx(32)) * .35f; rrect(rx + fx(16) + ((rw - fx(32)) - bw) * ph, rY + fy(ly), bw, fy(8), ui::accent, 1.f, 999); }
                 ly += 20;
             }
-            const char* b0 = g_upd.state == U_DOWNLOADING ? TR("Cancelar", "Cancel") : TR("Verificar agora", "Check now"), *b1 = TR("Atualizar agora", "Update now");
+            const bool rel = g_upd.state == U_READY || g_upd.state == U_ROLLED;
+            const char* b0 = g_upd.state == U_DOWNLOADING ? TR("Cancelar", "Cancel") : rel ? TR("Fechar", "Close") : TR("Verificar agora", "Check now"), *b1 = rel ? TR("Recarregar agora", "Reload now") : TR("Atualizar agora", "Update now");
             const float by = rY + fy(ly), bw0 = getTextWidth(b0, fy(14.f)) + fx(40), bw1 = getTextWidth(b1, fy(14.f)) + fx(40);
-            const bool avail = g_upd.state == U_AVAILABLE;
+            const bool avail = g_upd.state == U_AVAILABLE || g_upd.state == U_FAILED || rel;
             rrect(rx + fx(16), by, bw0, fy(40), avail ? ui::s3 : ui::cream, 1.f, 999);
             if (avail) ring(rx + fx(16), by, bw0, fy(40), ui::bd2, 999, 1.f, 1.f);
             txt(b0, rx + fx(16) + bw0 * .5f, by + fy(20), 14.f, avail ? ui::t1 : ui::onacc, 1, 1.f);
-            if (avail) { rrect(rx + fx(24) + bw0, by, bw1, fy(40), ui::cream, 1.f, 999); txt(b1, rx + fx(24) + bw0 + bw1 * .5f, by + fy(20), 14.f, ui::onacc, 1, 1.f); }
-            { char lc[64]; sprintf_s(lc, "%s%s", TR("Última verificação: ", "Last check: "), g_upd.last[0] ? g_upd.last : TR("nunca", "never")); txt(lc, rx + fx(16), rY + fy(rh - 20), 14.f, ui::t3, 0, 1.f); }
+            if (g_upd.state == U_AVAILABLE || rel) { rrect(rx + fx(24) + bw0, by, bw1, fy(40), ui::cream, 1.f, 999); txt(b1, rx + fx(24) + bw0 + bw1 * .5f, by + fy(20), 14.f, ui::onacc, 1, 1.f); }
+            if (g_upd.last[0]) { char lc[64]; sprintf_s(lc, "%s%s", TR("Última verificação: ", "Last check: "), g_upd.last); txt(lc, rx + fx(16), rY + fy(rh - 18), 14.f, ui::t3, 0, 1.f); }
             if (cur) { const float fxp = g_actCol == 0 ? rx + fx(16) : rx + fx(24) + bw0, fw = g_actCol == 0 ? bw0 : bw1;
                 ring(fxp - fx(2), by - fy(2), fw + fx(4), fy(44), 0xffffff, 22, 2.f, 1.f); ring(fxp - fx(4), by - fy(4), fw + fx(8), fy(48), ui::accent, 24, 2.f, 1.f); }
         } else if (isAct) {
-            rrect(rx, rY, rw, hh, 0x5a1530, cur ? 1.f : .35f, 999);
-            ring(rx, rY, rw, hh, ui::danger, 999, 1.5f, 1.f);
-            txt(g_tab == 4 ? TR("Resetar tudo", "Reset all") : TR("Resetar esta aba", "Reset this tab"), rx + rw * .5f, rY + hh * .5f, ui::tRow, ui::danger, 1, 1.f);
+            const bool all = g_tab == 4;
+            const float ah = fy(rh);
+            if (g_tab == 3) {   // controller test: echoes the last pressed button
+                const float ay = rY - fy(kPadTestH);
+                txt(TR("TESTAR BOTÕES", "BUTTON TEST"), rx + fx(4), ay + fy(14), 14.f, ui::t3, 0, 1.f);
+                rrect(rx, ay + fy(28), rw, fy(44), ui::s2, 1.f, ui::rad12); ring(rx, ay + fy(28), rw, fy(44), ui::bd1, ui::rad12, 1.f, 1.f);
+                char tb[64]; if (!g_havePad) strcpy_s(tb, TR("Controle não detectado", "Controller not detected")); else if (!g_lastBtn[0]) strcpy_s(tb, TR("Pressione um botão do controle", "Press a controller button")); else sprintf_s(tb, "%s %s", TR("Último botão:", "Last button:"), g_lastBtn);
+                txt(tb, rx + fx(12), ay + fy(50), ui::tRow, g_havePad && g_lastBtn[0] ? ui::t1 : ui::t3, 0, 1.f);
+            }
+            if (all) {   // SOBRE block (version / config file / credits), same copy as the preview
+                const float ay = rY - fy(kAboutH);
+                txt(TR("SOBRE", "ABOUT"), rx + fx(4), ay + fy(14), 14.f, ui::t3, 0, 1.f);
+                char l[96];
+                txt(TR("DuskDial — velocímetro para GTA VI via ViceHook.", "DuskDial — GTA VI speedometer via ViceHook."), rx + fx(4), ay + fy(48), 14.f, ui::t2, 0, 1.f);
+                sprintf_s(l, "%s: %s", TR("Versão", "Version"), g_upd.ver); txt(l, rx + fx(4), ay + fy(72), 14.f, ui::t2, 0, 1.f);
+                txt(TR("Arquivo de config: DuskDial.ini", "Config file: DuskDial.ini"), rx + fx(4), ay + fy(96), 14.f, ui::t2, 0, 1.f);
+                txt(TR("Mudanças valem na hora e são salvas no DuskDial.ini.", "Changes apply instantly and are saved to DuskDial.ini."), rx + fx(4), ay + fy(120), 14.f, ui::t2, 0, 1.f);
+            }
+            rrect(rx, rY, rw, ah, ui::s2, cur ? .6f : 0.f, 999);
+            ring(rx, rY, rw, ah, ui::bd2, 999, 1.f, 1.f);
+            txt(all ? TR("Resetar tudo", "Reset all") : TR("Restaurar padrões da aba", "Restore tab defaults"), rx + rw * .5f, rY + ah * .5f, all ? ui::tRow : 15.f, all ? ui::danger : ui::t2, 1, 1.f);
         } else {
             rrect(rx, rY, rw, fy(rh), cur ? ui::s4 : ui::s2, 1.f, ui::rad12);
             ring(rx, rY, rw, fy(rh), ui::bd1, ui::rad12, 1.f, 1.f);
             txt(itemLabel(*it), rx + fx(12), rY + hh * .5f, ui::tRow, ui::t1, 0, 1.f);
             char v[48]; valueText(*it, v, sizeof v, cur);
             const float vx = rx + rw - fx(12), cyp = rY + hh * .5f;
-            if (it->kind == K_NUM) {
+            if (!strcmp(it->key, "skin")) {   // skin carousel (ui-standards sec.12): chevrons, live thumbnail, name + caption, dots
+                const float tcx = rx + rw * .5f - fx(80), tcy = rY + fy(40);
+                txt("\xE2\x80\xB9", rx + fx(22), tcy, 24.f, ui::t2, 1, 1.f);
+                txt("\xE2\x80\xBA", rx + rw - fx(22), tcy, 24.f, ui::t2, 1, 1.f);
+                rrect(tcx - fx(48), tcy - fy(28), fx(96), fy(56), ui::bg0, 1.f, 8);
+                drawSkinThumb(int(it->num), tcx, tcy, fy(52.f));
+                ring(tcx - fx(48), tcy - fy(28), fx(96), fy(56), ui::accent, 8, 2.f, 1.f);
+                txt(skinName(int(it->num)), tcx + fx(60), tcy - fy(12), 16.f, ui::t1, 0, 1.f, g_fontTitle);
+                txt(skinCaption(int(it->num)), tcx + fx(60), tcy + fy(10), 12.f, ui::t3, 0, 1.f);
+                for (int d = 0; d < g_nSkins; ++d) circle(rx + rw * .5f + fx(12.f * (float(d) - float(g_nSkins - 1) / 2.f)), rY + fy(80), 3, pc(d == int(it->num) ? ui::accent : ui::bd2, 1, g_pk));
+            } else if (it->kind == K_NUM) {
                 const float frac = (it->num - it->mn) / (it->mx - it->mn), trw = fx(110), trx = vx - fx(60 + 12) - trw;
-                rrect(trx, cyp - fy(3), trw, fy(6), ui::s3, 1.f, 999);
-                rrect(trx, cyp - fy(3), trw * frac, fy(6), ui::accent, 1.f, 999);
-                circle(trx + trw * frac, cyp, 9, pc(ui::cream, 1, g_pk));
-                circle(trx + trw * frac, cyp, 5, pc(ui::accent, 1, g_pk));
+                const float thx = trx + fx(11) + (trw - fx(22)) * frac;   // thumb center inset 11px so it never overhangs the track
+                const float scy = cyp + fy(.5f);   // optical center of the row
+                rrect(trx, scy - fy(3), trw, fy(6), ui::s3, 1.f, 999);
+                rrect(trx, scy - fy(3), thx - trx, fy(6), ui::accent, 1.f, 999);
+                circle(thx, scy, 9, pc(ui::cream, 1, g_pk));
+                circle(thx, scy, 5, pc(ui::accent, 1, g_pk));
                 txt(v, vx, cyp, ui::tVal, ui::t1, 2, 1.f);
             } else if (it->kind == K_BOOL) {
                 const bool on = it->num > .5f; const float tw2 = fx(48), tx2 = vx - tw2;
@@ -810,50 +1016,97 @@ static void drawPanel(float dt) {
                 txt(v, tx2 - fx(10), cyp, ui::tCap, ui::t2, 2, 1.f);
             } else if (it->kind == K_ENUM && it->mx <= 2.f) {
                 const int cnt = int(it->mx) + 1; float widths[3]; float tot = fx(8);
-                for (int o = 0; o < cnt; ++o) { char nm[24]; enumName(*it, o, nm, sizeof nm); widths[o] = fmaxf(fx(56), getTextWidth(nm, fy(ui::tVal)) + fx(24)); tot += widths[o]; }
+                for (int o = 0; o < cnt; ++o) { char nm[24]; enumShow(*it, o, nm, sizeof nm); widths[o] = fmaxf(fx(56), getTextWidth(nm, fy(ui::tVal)) + fx(24)); tot += widths[o]; }
                 const float xx = vx - tot; rrect(xx, cyp - fy(20), tot, fy(40), ui::s3, 1.f, 999);
                 float sx = xx + fx(4);
                 for (int o = 0; o < cnt; ++o) {
-                    char nm[24]; enumName(*it, o, nm, sizeof nm);
+                    char nm[24]; enumShow(*it, o, nm, sizeof nm);
                     const bool act = o == int(it->num);
                     if (act) rrect(sx, cyp - fy(16), widths[o], fy(32), ui::cream, 1.f, 999);
                     txt(nm, sx + widths[o] * .5f, cyp, ui::tVal, act ? ui::onacc : ui::t2, 1, 1.f);
                     sx += widths[o];
                 }
             } else if (it->kind == K_COLOR) {
-                const float hw = getTextWidth(v, fy(ui::tVal));
-                txt(v, vx, cyp, ui::tVal, ui::t1, 2, 1.f);
-                circle(vx - hw - fx(22), cyp, 16, pc(ui::cream, 1, g_pk));
-                circle(vx - hw - fx(22), cyp, 14, (it->rgb << 8) | uint32_t(g_pk * 255));
+                const float hexX = vx - fx(84), swX = hexX - fx(26);   // fixed columns: same x on every row
+                txt(v, hexX, cyp + fy(1), ui::tVal, ui::t1, 0, 1.f);
+                circle(swX, cyp, 14, pc(ui::cream, 1, g_pk));
+                circle(swX, cyp, 12, (it->rgb << 8) | uint32_t(g_pk * 255));
                 if (cur) {
                     const char* md[3] = {TR("Matiz", "Hue"), TR("Saturação", "Sat"), TR("Brilho", "Val")};
-                    float cxp = rx + fx(12); const float cy2 = rY + fy(ui::rowH + 22);
+                    float cxp = rx + fx(12); const float cy2 = rY + fy(ui::rowH + 8 + 12);
                     for (int m = 0; m < 3; ++m) {
+                        const bool on = m == g_colMode;
                         const float w2 = getTextWidth(md[m], fy(14.f)) + fx(20);
-                        rrect(cxp, cy2 - fy(12), w2, fy(24), m == g_colMode ? ui::cream : ui::s3, 1.f, 999);
-                        txt(md[m], cxp + w2 * .5f, cy2, 14.f, m == g_colMode ? ui::onacc : ui::t2, 1, 1.f);
+                        rrect(cxp, cy2 - fy(12), w2, fy(24), on ? ui::cream : ui::s3, 1.f, 999);
+                        txt(md[m], cxp + w2 * .5f, cy2, 14.f, on ? ui::onacc : ui::t2, 1, 1.f);
                         cxp += w2 + fx(6);
                     }
-                    cxp += fx(6);
-                    for (int p = 0; p < 12; ++p) { circle(cxp + fx(8), cy2, 8, (kPresets[p] << 8) | 0xFF); if (kPresets[p] == it->rgb) ring(cxp - fx(1), cy2 - fy(9), fx(18), fy(18), 0xffffff, 9, 1.5f, 1.f); cxp += fx(18); }
+                    txt(TR("PREDEFINIDAS", "PRESETS"), rx + fx(12), rY + fy(ui::rowH + 8 + 24 + 8 + 8), 12.f, g_colMode == 3 ? ui::cream : ui::t3, 0, 1.f);   // group caption (Left/Right picks while this mode is active)
+                    for (int pi = 0; pi < 12; ++pi) {   // one row of 12, 28px swatches, gap 4
+                        const float px0 = rx + fx(14) + fx(30) * float(pi) + fx(13), py0 = rY + fy(ui::rowH + 8 + 24 + 8 + 16 + 4 + 14);
+                        circle(px0, py0, 13, (kPresets[pi] << 8) | 0xFF);
+                        if (kPresets[pi] == it->rgb) ring(px0 - fx(15), py0 - fy(15), fx(30), fy(30), 0xffffff, 15, 2.f, 1.f);
+                    }
                 }
             } else txt(v, vx, cyp, ui::tVal, ui::t1, 2, 1.f);
+            if (!strcmp(it->key, "anchor")) {   // 3x3 picker: screen proxy (160x90 ref px) with the dial and the panel
+                const float BW = 160.f, BH = 90.f;
+                const float px0 = rx + (rw - fx(BW)) / 2, py0 = rY + fy(ui::rowH + 8);
+                rrect(px0, py0, fx(BW), fy(BH), ui::s3, 1.f, 8); ring(px0, py0, fx(BW), fy(BH), ui::bd2, 8, 1.f, 1.f);
+                auto place = [&](int ai, float w, float h, float oxp, float oyp, float* ox, float* oy) {   // anchor index -> top-left in proxy px
+                    *ox = (ai % 3 == 0) ? oxp : (ai % 3 == 2) ? BW - w - oxp : (BW - w) / 2;
+                    *oy = (ai / 3 == 0) ? oyp : (ai / 3 == 2) ? BH - h - oyp : (BH - h) / 2;
+                    *ox = fmaxf(0.f, fminf(BW - w, *ox)); *oy = fmaxf(0.f, fminf(BH - h, *oy));
+                };
+                {   // panel proxy
+                    Item* pa = find("panAnchor"); const float qw = 420.f * BW / 1920.f, qh = 640.f * BH / 1080.f; float qx, qy;
+                    if (int(pa->num) == 0) { qx = 32.f * BW / 1920.f; qy = (BH - qh) / 2; }
+                    else place(int(pa->num) - 1, qw, qh, N("panX") * BW / 1920.f, N("panY") * BH / 1080.f, &qx, &qy);
+                    dashedRect(px0 + fx(qx), py0 + fy(qy), fx(qw), fy(qh), ui::cream);   // panel proxy: 2px dashed cream
+                }
+                float mkx = px0, mky = py0;
+                {   // dial proxy
+                    const float dia = .26f * N("scale") / 100.f * BH; float dx, dy;
+                    place(int(it->num), dia, dia, N("offX") / 500.f * BH, N("offY") / 500.f * BH, &dx, &dy);
+                    circle(px0 + fx(dx + dia / 2), py0 + fy(dy + dia / 2), dia / 2, pc(0x1e0b33, 1, g_pk));
+                    ring(px0 + fx(dx), py0 + fy(dy), fx(dia), fy(dia), ui::accent, dia / 2, 2.f, 1.f);   // dial proxy: 2px pink outline
+                    mkx = px0 + fx(dx + dia / 2); mky = py0 + fy(dy + dia / 2);
+                }
+                for (int ci = 0; ci < 9; ++ci) {
+                    const float dx = px0 + fx(BW * (.08f + .42f * float(ci % 3))), dy = py0 + fy(BH * (.12f + .38f * float(ci / 3)));
+                    if (ci != int(it->num)) circle(dx, dy, 4, pc(ui::bd2, 1, g_pk));
+                }
+                circle(mkx, mky, 4, pc(0xffffff, 1, g_pk)); ring(mkx - fx(7), mky - fy(7), fx(14), fy(14), 0xffffff, 7, 2.f, 1.f);   // selected anchor: white dot + ring sit at the dial proxy centre (one object)
+                {   // legend: dial = pink circle, panel = dashed rectangle
+                    const float ly = py0 + fy(BH + 14), lx = px0;
+                    ring(lx, ly - fy(6), fx(12), fy(12), ui::accent, 6, 2.f, 1.f); txt(TR("Velocímetro", "Speedometer"), lx + fx(18), ly, 12.f, ui::t3, 0, 1.f);
+                    const float l2 = lx + fx(18) + getTextWidth(TR("Velocímetro", "Speedometer"), fy(12.f)) + fx(18);
+                    dashedRect(l2, ly - fy(6), fx(14), fy(12), ui::cream); txt(TR("Painel", "Panel"), l2 + fx(20), ly, 12.f, ui::t3, 0, 1.f);
+                }
+            }
         }
         if (cur && !isLead) {
-            const float h2 = isAct ? hh : fy(rh);
-            ring(rx - fx(2), rY - fy(2), rw + fx(4), h2 + fy(4), 0xffffff, ui::rad12 + 2, 2.f, 1.f);
-            ring(rx - fx(4), rY - fy(4), rw + fx(8), h2 + fy(8), ui::accent, ui::rad12 + 4, 2.f, 1.f);
+            const float h2 = fy(rh);
+            ring(rx, rY, rw, h2, 0xffffff, ui::rad12, 2.f, 1.f);                       // inner: white, row radius
+            ring(rx - fx(2), rY - fy(2), rw + fx(4), h2 + fy(4), ui::accent, ui::rad12 + 2, 2.f, 1.f);   // outer: radius = inner + ring width
         }
     }
     clipEnd();
     if (contentPx > bodyPx) {   // scrollbar thumb 8px
         const float th = bodyH * bodyPx / contentPx, ty = bodyTop + (bodyH - th) * (g_scroll / (contentPx - bodyPx));
-        rrect(x0 + W - fx(12), ty, fx(6), th, ui::bd2, 1.f, 999);
+        rrect(x0 + W - fx(10), ty, fx(6), th, ui::bd2, 1.f, 999);
     }
-    if (N("padHints") > .5f) drawHint(x0 + fx(16), y0 + Hh - fy(ui::hintH + 16), W - fx(32), 1.f);
+    const float rbw = fx(48);   // compact: "F5" only, so all four hints fit
+    if (N("padHints") > .5f) drawHint(x0 + fx(16), y0 + Hh - fy(ui::hintH + 16), W - fx(32) - rbw - fx(8), 1.f);
+    {   // labelled reload button at the right end of the hint row (F5 / Start)
+        const float bx = x0 + W - fx(16) - rbw, by = y0 + Hh - fy(ui::hintH + 16);
+        rrect(bx, by, rbw, fy(40), ui::s2, 1.f, ui::rad12); ring(bx, by, rbw, fy(40), ui::bd1, ui::rad12, 1.f, 1.f);
+        ring(bx + fx(6), by + fy(9), fx(36), fy(22), ui::cream, 11, 1.5f, 1.f);
+        txt("F5", bx + rbw * .5f, by + fy(20), 13.f, ui::cream, 1, 1.f);   // full name 'Recarregar config (F5)' lives in the Sistema tab and the preview tooltip
+    }
     if (g_toastT > 0) {
         const float tw3 = getTextWidth(g_toast, fy(14.f)) + fx(56), th = fy(44);
-        const float tx3 = x0 + (W - tw3) / 2, ty3 = y0 + Hh - fy(ui::hintH + 16 + 56);
+        const float tx3 = x0 + (W - tw3) / 2, ty3 = bodyTop + bodyH + fy(4);   // strip reserved below the (shortened) body: never over rows, tabs or the hint bar
         rrect(tx3, ty3, tw3, th, ui::s4, 1.f, 16); ring(tx3, ty3, tw3, th, ui::bd2, 16, 1.f, 1.f);
         circle(tx3 + fx(20), ty3 + th * .5f, 6, pc(g_toastKind == 's' ? ui::success : g_toastKind == 'e' ? ui::danger : ui::t3, 1, 1.f));
         txt(g_toast, tx3 + fx(34), ty3 + th * .5f, 14.f, ui::t1, 0, 1.f);
@@ -862,19 +1115,18 @@ static void drawPanel(float dt) {
         rrect(x0, y0, W, Hh, ui::bg0, .7f, ui::rad20);
         const float dw = fx(320), dh = fy(150), dx = x0 + (W - dw) / 2, dy = y0 + (Hh - dh) / 2;
         rrect(dx, dy, dw, dh, ui::s4, 1.f, 16); ring(dx, dy, dw, dh, ui::bd2, 16, 1.f, 1.f);
-        char t[96]; if (g_dlg == 2) strcpy_s(t, TR("Resetar tudo?", "Reset everything?")); else sprintf_s(t, TR("Resetar aba “%s”?", "Reset tab “%s”?"), tabs[g_tab]);
+        char t[96]; const bool upd = g_dlg >= 3; if (g_dlg == 3) sprintf_s(t, TR("Atualizar para %s?", "Update to %s?"), g_upd.newVer); else if (g_dlg == 4) strcpy_s(t, TR("Recarregar o DuskDial?", "Reload DuskDial?")); else if (g_dlg == 2) strcpy_s(t, TR("Resetar tudo?", "Reset everything?")); else sprintf_s(t, TR("Resetar aba “%s”?", "Reset tab “%s”?"), tabs[g_tab]);
         txt(t, dx + fx(20), dy + fy(30), 18.f, ui::t1, 0, 1.f, g_fontTitle);
-        txt(TR("Volta ao padrão. Dá para desfazer.", "Back to defaults. Can be undone."), dx + fx(20), dy + fy(62), 14.f, ui::t2, 0, 1.f);
-        const char* b0 = TR("Cancelar", "Cancel"), *b1 = TR("Resetar", "Reset");
+        txt(g_dlg == 3 ? TR("Baixa, verifica e troca o plugin.", "Downloads, verifies and swaps the plugin.") : g_dlg == 4 ? TR("Recarrega todos os plugins agora.", "Reloads every plugin now.") : TR("Volta ao padrão. Dá para desfazer.", "Back to defaults. Can be undone."), dx + fx(20), dy + fy(62), 14.f, ui::t2, 0, 1.f);
+        const char* b0 = TR("Cancelar", "Cancel"), *b1 = g_dlg == 3 ? TR("Atualizar", "Update") : g_dlg == 4 ? TR("Recarregar", "Reload") : TR("Resetar", "Reset");
         const float bw1 = getTextWidth(b1, fy(14.f)) + fx(40), bw0 = getTextWidth(b0, fy(14.f)) + fx(40), by = dy + dh - fy(60);
         const float bx1 = dx + dw - fx(20) - bw1, bx0 = bx1 - fx(8) - bw0;
         rrect(bx0, by, bw0, fy(40), ui::s4, 1.f, 999); ring(bx0, by, bw0, fy(40), ui::bd2, 999, 1.f, 1.f);
-        ring(bx1, by, bw1, fy(40), ui::danger, 999, 1.5f, 1.f);
-        txt(b0, bx0 + bw0 * .5f, by + fy(20), 14.f, ui::t1, 1, 1.f); txt(b1, bx1 + bw1 * .5f, by + fy(20), 14.f, ui::danger, 1, 1.f);
+        if (upd) rrect(bx1, by, bw1, fy(40), ui::cream, 1.f, 999); else ring(bx1, by, bw1, fy(40), ui::danger, 999, 1.5f, 1.f);
+        txt(b0, bx0 + bw0 * .5f, by + fy(20), 14.f, ui::t1, 1, 1.f); txt(b1, bx1 + bw1 * .5f, by + fy(20), 14.f, upd ? ui::onacc : ui::danger, 1, 1.f);
         const float fxp = g_dlgF == 0 ? bx0 : bx1, fw = g_dlgF == 0 ? bw0 : bw1;
         ring(fxp - fx(2), by - fy(2), fw + fx(4), fy(44), 0xffffff, 22, 2.f, 1.f); ring(fxp - fx(4), by - fy(4), fw + fx(8), fy(48), ui::accent, 24, 2.f, 1.f);
     }
-    if (!g_havePad && g_tab == 3) txt(TR("Controle não detectado", "Controller not detected"), x0 + fx(16), y0 + Hh - fy(ui::hintH + 16 + 14), 14.f, ui::t3, 0, 1.f);
 }
 
 // ---------------------------------------------------------------- main loop
@@ -891,6 +1143,28 @@ static void updateAspect() {
     if (!g_gameWnd || !IsWindow(g_gameWnd)) { g_gameWnd = nullptr; EnumWindows(enumWnd, 0); }
     RECT r;
     if (g_gameWnd && GetClientRect(g_gameWnd, &r) && r.bottom > 0) { g_asp = float(r.right) / float(r.bottom); g_pxH = float(r.bottom); }
+}
+// ---- dial skins: the dial is drawn through this table. Add a skin = add one entry here (+ its id to the "skin" item's option list); the menu adapts by itself.
+struct Skin { const char* id; const char* namePt; const char* nameEn; const char* capPt; const char* capEn; void (*draw)(float kmhShown, float kmhNum); };
+static const Skin kSkins[] = {
+    {"dusk", "Dusk", "Dusk", "Clássico · rosa e laranja", "Classic · pink & orange", drawDial},
+};
+static const int kSkinN = int(sizeof(kSkins) / sizeof(kSkins[0]));
+static const char* skinName(int i) { i = i < 0 ? 0 : i >= kSkinN ? kSkinN - 1 : i; return pt() ? kSkins[i].namePt : kSkins[i].nameEn; }
+static const char* skinCaption(int i) { i = i < 0 ? 0 : i >= kSkinN ? kSkinN - 1 : i; return pt() ? kSkins[i].capPt : kSkins[i].capEn; }
+static char g_skinOpts[160];
+static void skinInit() {   // option list + range of the 'skin' item come from the table
+    g_skinOpts[0] = 0;
+    for (int i = 0; i < kSkinN; ++i) { if (i) strcat_s(g_skinOpts, "|"); strcat_s(g_skinOpts, kSkins[i].id); }
+    Item* it = find("skin"); it->opts = g_skinOpts; it->mx = float(kSkinN - 1); g_nSkins = kSkinN;
+}
+static int skinIndex() { const int i = int(N("skin")); return i < 0 ? 0 : i >= kSkinN ? 0 : i; }
+static void layout();
+static void drawSkinThumb(int i, float cx, float cy, float diamFrac) {
+    const float scx = g_cx, scy = g_cy, ss = g_s, sa = g_alpha;   // borrow the dial globals, restore after
+    g_cx = cx; g_cy = cy; g_s = diamFrac / (2.f * L.R); g_alpha = 1.f;
+    kSkins[i < 0 || i >= kSkinN ? 0 : i].draw(40.f, 40.f);
+    g_cx = scx; g_cy = scy; g_s = ss; g_alpha = sa;
 }
 static void layout() {
     g_S = fminf(1.5f, fmaxf(.67f, g_pxH / 1080.f));
@@ -920,6 +1194,7 @@ static void scriptMain() {
     GetModuleFileNameA(g_module, dir, MAX_PATH);
     char* sl = strrchr(dir, '\\'); if (sl) *sl = 0;
     sprintf_s(g_ini, "%s\\DuskDial.ini", dir);
+    skinInit();
     loadAll();
     {   // first run: write the file so the user can edit it
         char v[8];
@@ -931,7 +1206,7 @@ static void scriptMain() {
     }
     g_fontBig = createFont("Segoe UI", 700, 0);
     g_fontTitle = createFont("Segoe UI", 800, 0); if (g_fontTitle < 0) g_fontTitle = g_fontBig;
-    g_logoTex = createTextureFromPixels(kLockup2x, 278, 72);
+    g_logoTex = createTextureFromPixels(kLockup2x, 248, 64);
     if (g_fontBig < 0) g_fontBig = 0;
     dd::init(dd::defaultConfig(g_module, dir));
     logLine("DuskDial: running");
@@ -949,23 +1224,31 @@ static void scriptMain() {
             const bool combo = g_havePad && padComboDown();
             static bool comboPrev = false;
             const bool wasOpen = g_open;
-            if (take(keyFromName(find("toggleKey")->text)) && !g_waitKey) g_open = !g_open;
-            if (combo && !comboPrev && !g_waitKey) g_open = !g_open;
+            const int ok = keyFromName(find("toggleKey")->text);
+            if ((ok == VK_PRIOR || ok == VK_NEXT) && !g_open) blockGameKey(ok);   // closed: the paging opener never reaches the game (open: the input owner blocks the keyboard)
+            if (!g_waitKey && take(ok)) { g_open = !g_open; g_openByPad = false; }
+            if (combo && !comboPrev && !g_waitKey) { g_open = !g_open; g_openByPad = true; }
             if (combo && !g_open) holdGamePad(g_module, nullptr, kPadAll);  // keep the combo from the game
             comboPrev = combo;
-            if (g_open && !wasOpen) { g_owner = inputOwnerPush(g_module, "DuskDial settings", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV); g_openT = 0; g_dlg = 0; g_waitKey = 0; g_prevBtn = padButtons(); }
+            if (g_open && !wasOpen) { g_owner = inputOwnerPush(g_module, "DuskDial settings", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV); g_openT = 0; g_dlg = 0; g_waitKey = 0; g_prevBtn = padButtons(); g_openAge = 0; g_usingPad = g_openByPad; g_tab = 0; g_row = 0; g_scroll = 0; g_colMode = 0; g_actCol = 0;
+                if (N("tipSeen") < .5f) { { char tp[48]; valueText(*find("toggleKey"), tp, sizeof tp, false); char tb2[96]; sprintf_s(tb2, TR("%s abre e fecha o painel", "%s opens and closes the panel"), tp); toast(tb2, 'i'); } g_toastT = 4.f; Item& ts = *find("tipSeen"); ts.num = 1.f; saveItem(ts); } }
             if (!g_open && wasOpen && g_owner) { inputOwnerPop(g_owner); g_owner = 0; }
         }
-        if (g_open) { panelInput(dt); holdGamePad(g_module, nullptr, kPadAll); }
+        g_openAge += dt;
+        if (g_open) { panelInput(dt); if (g_padActive || g_openAge <= .4f) holdGamePad(g_module, nullptr, kPadAll); }
         const Ped me = PLAYER::PLAYER_PED_ID();
         const Vehicle car = PED::GET_VEHICLE_PED_IS_USING(me, FALSE);
         float target = 0; bool show = false;
-        if (car.valid()) { target = ENTITY::GET_ENTITY_SPEED(car) * 3.6f; show = true; }
+        // Only the driver sees the dial, and never during a cutscene (hidden while a cutscene is active
+        // or the gameplay camera is not the rendering camera).
+        const bool inCutscene = AUDIO::VI_IS_CUTSCENE_ACTIVE() || !CAM::IS_GAMEPLAY_CAM_RENDERING();
+        if (car.valid() && !inCutscene && VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, -1) == me) { target = ENTITY::GET_ENTITY_SPEED(car) * 3.6f; show = true; }
+        g_speedKmh = target;
         if (g_open) show = true;  // preview while editing
         shown += (target - shown) * fminf(1.f, N("smooth") * dt);
         if (show) {
             layout();
-            drawDial(shown, target);
+            kSkins[skinIndex()].draw(shown, target);
             if (g_open) drawPanel(dt);
         }
         WAIT(0);
@@ -976,6 +1259,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         keyboardHandlerRegister(onKey);
+        unloadHandlerRegister(module, +[] { dd::shutdown(); });  // UPDATER:
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         keyboardHandlerUnregister(onKey);

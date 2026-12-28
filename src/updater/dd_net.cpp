@@ -18,10 +18,12 @@ static std::string narrow(const std::wstring& w) {
 }
 bool urlAllowed(const NetPolicy& pol, const std::string& url) {
     if (urlHostAllowed(url, pol.httpsHosts)) return true;
+#ifdef DD_TEST_NET   // plain-http loopback exists only in the test build, never in the shipped .asi
     if (!pol.loopbackHost.empty() && url.compare(0, 7, "http://") == 0) {
         std::string pre = "http://" + pol.loopbackHost;
         if (url.compare(0, pre.size(), pre) == 0 && (url.size() == pre.size() || url[pre.size()] == ':' || url[pre.size()] == '/')) return true;
     }
+#endif
     return false;
 }
 static std::wstring queryHeader(HINTERNET req, DWORD level, LPCWSTR name = WINHTTP_HEADER_NAME_BY_INDEX) {
