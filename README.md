@@ -14,7 +14,7 @@
 > **Notice:** unofficial, free fan project; not affiliated with, endorsed by or sponsored by Rockstar Games or Take-Two Interactive. No game files are in this repository.
 
 ## What it is
-**DuskDial** is a custom speedometer for **GTA VI** (an `.asi` plugin for ViceHook, loaded by VODKA Continued): two dial styles (**Dusk**, a round dial, and **Nightrun**, a neon tachometer), big number, km/h or mph, configurable colors and position, an in-game settings panel and in-game updates.
+**DuskDial** is a custom speedometer for **GTA VI** (an `.asi` plugin for ViceHook, loaded by VODKA Continued): three dial styles (**Dusk**, a round dial, **Nightrun**, a neon tachometer, and **Coastline**, a minimal sunset arc), big number, km/h or mph, configurable colors and position, an in-game settings panel and in-game updates.
 
 ## Requirements
 - GTA VI **1.0.2.1**, **offline**, your own legitimate copy. This project ships no Rockstar files.
@@ -26,7 +26,7 @@
 ### Easy install (recommended)
 1. Download **`DuskDial-Setup-vX.Y.Z.exe`** from [Releases](https://github.com/edinhograno/DuskDial/releases/latest).
 2. Double-click it and follow the screen. The installer **finds your game and the right mods folder by itself** (VODKA Continued, Suspect and other ports that use ViceHook), backs up the previous version and **never overwrites your settings** (`DuskDial.ini`). No administrator rights, no internet needed.
-3. Start the game. **Page Up** opens settings (**Esc** closes).
+3. Start the game. **Page Up** opens settings (**Page Up** or **Backspace** closes).
 
 To remove it: open the same installer again and choose **Uninstall** (or run it with `--uninstall`). If the installer had saved a previous version that was not DuskDial, it is **restored** ("Went back to the previous version"); then everything DuskDial created, including DuskDial's own backups, is deleted. Your settings (`DuskDial.ini`) stay unless you tick that option (command line: `--remove-ini`; `--remove-backups` also deletes backups when there is no previous version to restore).
 
@@ -38,16 +38,16 @@ Recognized ports (folder layout checked on real installs): **VODKA Continued** a
 1. Download `DuskDial-vX.Y.Z.zip` (the plugin package) from the same page.
 2. (Optional) verify with `SHA256SUMS.txt`: `Get-FileHash DuskDial-vX.Y.Z.zip`.
 3. Extract and copy **`DuskDial.asi`** into the **mods folder** (next to `ViceHook.dll`). Optionally copy `DuskDial.ini` too.
-4. Start the game. The speedometer shows while driving; **Page Up** opens settings (**Esc** closes).
+4. Start the game. The speedometer shows while driving; **Page Up** opens settings (**Page Up** or **Backspace** closes).
 ## Controls
 | | Keyboard | Gamepad |
 |---|---|---|
 | Open panel | `Page Up` (configurable) | `LB+RB+VIEW` (configurable) |
-| Close panel | `Esc` | `B` |
+| Close panel | `Page Up` / `Backspace` | `B` |
 | Navigate | `↑ ↓` rows · `← →` value | d-pad / left stick |
 | Switch tab (panel open) | `Tab` / `Shift+Tab` | `LB / RB` |
 | Confirm | `Enter` | `A` |
-| Back | `Backspace` / `Esc` | `B` |
+| Back | `Backspace` | `B` |
 | Fast step (x10) | `Shift` | `RT` (configurable) |
 | Reset row to default | `Delete` | — |
 | Reload config | `F5` | `Start` |

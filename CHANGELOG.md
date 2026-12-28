@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28
+### Added
+- Third dial style **Coastline**: minimal sunset arc with a large speed number. A gear digit (1-6, N, R) follows the estimated gear and can be switched off in the panel.
+- Gear changes in Coastline fade and slide in; the Windows "reduce animations" setting turns the slide into a plain fade.
+
+### Changed
+- The speedometer now hides while the game's own menus are open (pause, map, phone, shop); it comes back with a short fade. Mod menus (Kerosene, VODKA) do not hide it.
+- **Esc no longer closes the settings panel** (it leaked to the game and opened the pause menu). Close it with Page Up, Backspace or `B` on the gamepad.
+
+### Fixed
+- First Page Up after a menu sometimes showed no panel.
+- The panel could keep the game's keyboard blocked after closing.
+- Reverse "R" flickering at very low speed in Nightrun.
+- Text copies in the plugin now truncate instead of aborting the game on unexpectedly long values (hand-edited ini, long update tags).
+- Optional diagnostics: `[Debug] log=1` in `DuskDial.ini` writes menu-gate lines to `ViceHook.log` (off by default).
 ## [0.2.0] - 2026-12-28
 ### Added
 - Second dial style **Nightrun**: neon-blue tachometer with red zone, speed readout and gear digit. RPM and gear are estimated from the vehicle speed (the game does not expose them).
@@ -24,6 +39,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Update card in the settings panel: status text is lilac and the success state uses a drawn check mark.
 - Panel header: logo and wordmark are optically centred.
 
-[Unreleased]: https://github.com/edinhograno/DuskDial/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/edinhograno/DuskDial/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/edinhograno/DuskDial/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/edinhograno/DuskDial/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/edinhograno/DuskDial/releases/tag/v0.1.0
