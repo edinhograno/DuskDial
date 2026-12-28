@@ -14,7 +14,7 @@ namespace DuskDial.Setup
     {
         public List<string> Folders = new List<string>();
         public bool Yes, DryRun, Uninstall, RemoveIni, Detect, All, Help, Version, AllowNoHook, ForceGui;
-        public string Lang, Log, Trace;
+        public string Lang, Log, Trace, OpenLog, OpenNow;
         public List<string> SearchRoots = new List<string>();
         public List<string> LauncherRoots = new List<string>();
         public List<string> TempRoots = new List<string>(), DownloadRoots = new List<string>();   // tests: stand-ins for %TEMP% / Downloads
@@ -52,12 +52,12 @@ namespace DuskDial.Setup
                         string sv = next(); if (sv == null) { o.Error = "missing value for " + a[i]; return o; }
                         i++; if (s == "--ui-shots") o.UiShots = sv; else if (s == "--test-slow-engine") { int ms; int.TryParse(sv, out ms); o.TestSlow = Math.Max(0, Math.Min(5000, ms)); } else if (s == "--ui-window") o.UiWindow = sv; else if (s == "--ui-closetest") o.UiCloseTest = sv; else if (s == "--ui-hover") o.UiHover = sv; else if (s == "--work") o.Work = sv; else if (s == "--ui-states") o.UiStates = sv; else if (s == "--ui-keys") o.UiKeys = sv; else if (s == "--ui-frames") o.UiFrames = sv; else if (s == "--ui-icons") o.UiIcons = sv; else if (s == "--from") o.From = sv; else if (s == "--fps") { int.TryParse(sv, out o.Fps); if (o.Fps < 5 || o.Fps > 120) o.Fps = 30; } else if (s == "--duration") { int.TryParse(sv, out o.DurationMs); if (o.DurationMs < 100) o.DurationMs = 1800; } else if (s == "--state") o.State = sv; else { float sf; float.TryParse(sv, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sf); o.Scale = sf; }
                         break;
-                    case "--folder": case "--lang": case "--log": case "--trace": case "--search-root": case "--launcher-root": case "--temp-root": case "--download-root":
+                    case "--folder": case "--lang": case "--log": case "--trace": case "--test-open-folder-log": case "--test-open-folder": case "--search-root": case "--launcher-root": case "--temp-root": case "--download-root":
                         string v = next();
                         if (v == null) { o.Error = "missing value for " + a[i]; return o; }
                         i++;
                         if (s == "--folder") o.Folders.Add(v); else if (s == "--lang") o.Lang = v.ToLowerInvariant();
-                        else if (s == "--log") o.Log = v; else if (s == "--trace") o.Trace = v; else if (s == "--search-root") o.SearchRoots.Add(v); else if (s == "--temp-root") o.TempRoots.Add(v); else if (s == "--download-root") o.DownloadRoots.Add(v); else o.LauncherRoots.Add(v);
+                        else if (s == "--log") o.Log = v; else if (s == "--trace") o.Trace = v; else if (s == "--test-open-folder-log") o.OpenLog = v; else if (s == "--test-open-folder") o.OpenNow = v; else if (s == "--search-root") o.SearchRoots.Add(v); else if (s == "--temp-root") o.TempRoots.Add(v); else if (s == "--download-root") o.DownloadRoots.Add(v); else o.LauncherRoots.Add(v);
                         break;
                     default: o.Error = "unknown option: " + a[i]; return o;
                 }

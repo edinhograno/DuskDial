@@ -14,6 +14,7 @@ namespace DuskDial.Setup
         public string Kind = "idle";     // idle | sweep | prog | err | warn | ok
         public float Base = .7f;         // idle needle value
         public bool Intro;               // welcome intro spring
+        public bool Rewind;              // undo: the needle target never goes above where the needle is now (no lag-rise after Parar)
         public float Progress;           // 0..100 displayed progress (prog kind)
         public bool Frozen;
         // ---- integrator state
@@ -50,7 +51,7 @@ namespace DuskDial.Setup
             {
                 case "idle": tv = Base + .012f * (float)Math.Sin(t * 1.3); if (Intro) { k = 120; c = 17.5f; } break;
                 case "sweep": tv = Math.Min(.95f, (float)(.5 - .5 * Math.Cos(t * 2 * Math.PI / 1.8)) * .98f); k = 300; c = 35; break;
-                case "prog": tv = Progress / 100f; k = 70; c = 16.7f; break;
+                case "prog": tv = Progress / 100f; if (Rewind) tv = Math.Min(tv, V); k = 70; c = 16.7f; break;
                 case "err": tv = -.03f; k = 190; c = 22; break;   // ~380 ms drop and a ~4 degree bounce (zeta .8); the SPEC c=11 swung the needle 57 degrees past the stop
                 case "warn":
                     {

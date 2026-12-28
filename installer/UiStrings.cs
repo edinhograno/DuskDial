@@ -28,6 +28,8 @@ namespace DuskDial.Setup
             A("looking", "Olhando:", "Looking at:");
             A("us_title", "Procurando o DuskDial...", "Looking for DuskDial...");
             // choose / confirm
+            A("c_text1", "Confira se \u00e9 este jogo. O ViceHook \u00e9 o arquivo que permite usar mods.", "Check that this is your game. ViceHook is the file that allows mods.");
+            A("nofolder", "N\u00e3o encontrei essa pasta. Ela pode ter sido movida ou apagada.", "I could not find that folder. It may have been moved or deleted.");
             A("undo_t", "Desfazendo...", "Undoing..."); A("undo_l", "Voltando ao que estava antes", "Putting everything back as it was"); A("undo_x", "É só um instante.", "Just a moment.");
             A("paintfail", "Algo deu errado ao desenhar esta tela. Feche e abra o instalador de novo.", "Something went wrong drawing this screen. Close and reopen the installer."); A("c_title", "Encontramos estes jogos", "We found these games"); A("c_title1", "Encontramos um jogo", "We found a game");
             A("c_text", "Marcamos o mais provável. O ViceHook é o arquivo que permite usar mods.", "We marked the most likely one. ViceHook is the file that allows mods.");

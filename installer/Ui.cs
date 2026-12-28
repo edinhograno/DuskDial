@@ -23,6 +23,7 @@ namespace DuskDial.Setup
             Flow.TraceFile = o.Trace ?? (uiMode ? null : o.Log);   // real launch: the HC decision line goes to --trace and/or --log Flow.Tr("start pid=" + System.Diagnostics.Process.GetCurrentProcess().Id);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             if (o.NoPalms) Hero.Palms = false; else if (o.Palms) Hero.Palms = true; Env.OverrideHC = o.Hc && Env.AllowOverrides; Env.OverrideReduced = o.Reduced && Env.AllowOverrides; Env.Refresh();
+            if (o.OpenNow != null && o.Isolated) { Flow fo = new Flow(o, true); fo.TestOpenFolder(o.OpenNow); return 0; }   // headless proof of "Abrir pasta" (writes to --test-open-folder-log, never starts explorer)
             if (o.UiAudit) return Audit(o);
             if (o.UiShots != null) return Shots(o);
             if (o.UiFrames != null) return Frames(o);
@@ -32,7 +33,7 @@ namespace DuskDial.Setup
             if (o.UiWindow != null) return WindowShot(o);
             if (o.UiCloseTest != null) return CloseTest(o);
             if (o.UiIcons != null) return Icons(o);
-            bool first; System.Threading.Mutex one = new System.Threading.Mutex(true, Env.TestMode ? @"Local\DuskDial-Setup-window-TEST" : @"Local\DuskDial-Setup-window", out first);   // a test window never captures a person's launch (and vice versa)
+            bool first; System.Threading.Mutex one = new System.Threading.Mutex(true, Env.TestMode ? @"Local\DuskDial-Setup-window-TEST-" + System.Diagnostics.Process.GetCurrentProcess().Id : @"Local\DuskDial-Setup-window", out first);   // a test window never captures a person's launch (and vice versa)
             if (!first) { FocusRunning(); return 0; }   // one window at a time: bring the first one forward and leave
             Flow f = new Flow(o, false); MainForm form = new MainForm(f); f.Start(o.Uninstall);
             Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs ev) { f.Fault(ev.Exception); };
@@ -161,8 +162,13 @@ namespace DuskDial.Setup
                     lastSample = ms; sb.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "sample +{0} ms after stop: bar={1:0.0} needle={2:0.0000} view={3}", ms - stopAt, f.Scene.Disp("install"), f.Scene.Hero.V, f.Screen));
                     if (shotIx < shotMs.Length && ms - stopAt >= shotMs[shotIx])
                     {
-                        string sp = (o.Log ?? "closetest.txt") + ".stop+" + shotMs[shotIx] + "ms.png"; shotIx++;
-                        using (Bitmap bm = new Bitmap(form.Width, form.Height, PixelFormat.Format32bppPArgb)) { using (Graphics gg = Graphics.FromImage(bm)) { IntPtr dc = gg.GetHdc(); PrintWindow(form.Handle, dc, 2); gg.ReleaseHdc(dc); } bm.Save(sp, ImageFormat.Png); }   // real window, PrintWindow by hwnd
+                        string sp = (o.Log ?? "closetest.txt") + ".stop+" + shotMs[shotIx] + "ms.png";
+                        using (Bitmap bm = new Bitmap(form.Width, form.Height, PixelFormat.Format32bppPArgb))
+                        {
+                            using (Graphics gg = Graphics.FromImage(bm)) { IntPtr dc = gg.GetHdc(); PrintWindow(form.Handle, dc, 2); gg.ReleaseHdc(dc); }
+                            HashSet<int> seenC = new HashSet<int>(); for (int yy = 0; yy < bm.Height; yy += 40) for (int xx = 0; xx < bm.Width; xx += 40) seenC.Add(bm.GetPixel(xx, yy).ToArgb());
+                            if (seenC.Count > 1) { bm.Save(sp, ImageFormat.Png); shotIx++; }   // PrintWindow of an offscreen window can return an all-black bitmap: keep the slot and retry on the next sample
+                        }   // real window, PrintWindow by hwnd
                     }
                 }
                 if (ph == 0 && ms > 300 && ms < 320) { PostMessage(form.Handle, 0x112, (IntPtr)0xF030, IntPtr.Zero); PostMessage(form.Handle, 0xA3, (IntPtr)2, IntPtr.Zero); }   // SC_MAXIMIZE and a caption double click must do nothing

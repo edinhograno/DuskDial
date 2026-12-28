@@ -21,7 +21,7 @@ namespace DuskDial.Setup
         }
         public void Demo(string st)
         {
-            games = DemoGames(); showOthers = false; stopping = false; Scene.Rewind = false; sel = new HashSet<int>(); singleAuto = false; subNote = false; stopDlg = false; pickBadDecoy = false; wipe = false; orig = true;
+            games = DemoGames(); showOthers = false; stopping = false; Scene.Rewind = false; Scene.Hero.Rewind = false; sel = new HashSet<int>(); singleAuto = false; subNote = false; stopDlg = false; pickBadDecoy = false; wipe = false; orig = true;
             uGames = DemoGames().GetRange(0, 2); uSel = new HashSet<int>(); uSel.Add(0); keptNames = new List<string>(new string[] { "DuskDial.ini" });
             installList = new List<Game>(); errPath = games[0].Mods; errReason = FailReason.None;
             Scene.SnapProgress(0, 0); string screen = st;
@@ -40,7 +40,7 @@ namespace DuskDial.Setup
                 case "w_vh": sel.Add(2); wvhBack = "choose"; break;
                 case "pre_run": sel.Add(0); runFor = take(1); break;
                 case "install": installList = take(1); Scene.SnapProgress(0, 46); screen = "install"; break;
-                case "install-undo": installList = take(1); Scene.SnapProgress(0, 46); stopping = true; Scene.Rewind = !Env.Reduced; Scene.InstallTarget = 0; screen = "install"; break;   // "Desfazendo..." (bar and needle rewind from 46 to 0) (only on request, not in DemoStates)
+                case "install-undo": installList = take(1); Scene.SnapProgress(0, 46); Scene.Hero.V = .46f; Scene.Hero.Vel = 0; stopping = true; Scene.Rewind = !Env.Reduced; Scene.Hero.Rewind = !Env.Reduced; Scene.InstallTarget = 0; screen = "install"; break;   // "Desfazendo..." (bar and needle rewind from 46 to 0) (only on request, not in DemoStates)
                 case "install-modal": installList = take(1); Scene.SnapProgress(0, 46); stopDlg = true; screen = "install"; break;
                 case "install-multi": installList = take(3); Scene.SnapProgress(0, 52); screen = "install"; break;
                 case "success": installList = take(1); screen = "success"; break;

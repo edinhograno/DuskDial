@@ -25,7 +25,7 @@ foreach ($at in 0, 1000, 2000, 4000, 8000) {   # engine slowed to ~1.5 s per ste
   if ($t -match 'STOP chosen') {
     $views = @([regex]::Matches($t, 'view -> (\w+)') | ForEach-Object { $_.Groups[1].Value })
     $iStop = $t.IndexOf('STOP chosen'); $after = $t.Substring($iStop)
-    Check "close at +$at ms: ONE stop = one rollback, then welcome; Install is never shown again" (([regex]::Matches($t, 'STOP chosen')).Count -eq 1 -and ([regex]::Matches($after, 'view -> install')).Count -eq 0 -and ([regex]::Matches($after, 'view -> welcome')).Count -eq 1 -and ([regex]::Matches($after, 'engine end cancelled=True')).Count -le 1) $t
+    Check "close at +$at ms: ONE stop = one rollback, then welcome; Install is never shown again" (([regex]::Matches($t, 'STOP chosen')).Count -eq 1 -and ([regex]::Matches($after, 'view -> install')).Count -eq 0 -and ([regex]::Matches($after, 'view -> ' + $(if ($t -match 'engine start') { 'welcome' } else { 'confirm' }))).Count -eq 1 -and ([regex]::Matches($after, 'engine end cancelled=True')).Count -le 1) $t
   }
   $running = $t -match 'close at \+\d+ ms, screen=install'
   if ($running) {

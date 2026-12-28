@@ -118,7 +118,7 @@ namespace DuskDial.Setup
         }
         void ChooseView(View v)
         {
-            string[] t = Sp1(S.T("c_text"));
+            string[] t = Sp1(S.T(games.Count == 1 && !(games[0].Sure && games[0].Vh) ? "c_text1" : "c_text"));   // one doubtful candidate: nothing is marked, so do not say we marked it
             v.Head = games.Count == 1 ? (games[0].Sure && games[0].Vh ? S.T("found_t", games[0].Name) : S.T("c_title1")) : S.T("c_title"); v.Sub = t[0];
             if (t[1].Length > 0) v.Body.Add(Rest(t[1], 6));
             // a certain result hides the doubtful ones behind "Outros resultados"
@@ -238,6 +238,7 @@ namespace DuskDial.Setup
                 c.Link = lk; p.Cells.Add(c); i++;
             }
             v.Body.Add(p);
+            if (openMsg != null) v.Body.Add(Rest(openMsg, 6));
             v.Primary = Btn("pri", S.T("close"), "pri", null, delegate { if (CloseApp != null) CloseApp(); }, true);
             v.DefaultId = "pri"; v.FocusId = "pri"; v.Esc = delegate { if (CloseApp != null) CloseApp(); };
         }

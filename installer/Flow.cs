@@ -51,7 +51,7 @@ namespace DuskDial.Setup
             games.Clear(); games.Add(g); sel.Clear(); sel.Add(0); Go("confirm"); BeginInstall(Selected());
         }
         public void TestStop() { StopChosen(); }
-        void StopChosen() { Tr("STOP chosen"); instCancel = true; stopping = true; stopDlg = false; Scene.Rewind = !Env.Reduced; Scene.InstallTarget = 0; if (!Env.Reduced) Scene.Hero.Vel = 0; Refresh(); }   // bar and needle sweep back to 0 while the rollback runs (reduced motion: they stay still)
+        void StopChosen() { Tr("STOP chosen"); instCancel = true; stopping = true; stopDlg = false; Scene.Rewind = !Env.Reduced; Scene.Hero.Rewind = !Env.Reduced; Scene.InstallTarget = 0; if (!Env.Reduced) Scene.Hero.Vel = 0; Refresh(); }   // bar and needle sweep back to 0 while the rollback runs (reduced motion: they stay still)
         public void RequestClose()
         {
             Tr("RequestClose screen=" + Screen + " stopDlg=" + stopDlg);
@@ -65,7 +65,8 @@ namespace DuskDial.Setup
         bool stopping;   // "Parar e desfazer" was chosen: the engine is rolling back; the Install screen says so, ignores further close requests and leaves as soon as the engine is done
         void Go(string s)
         {
-            if (s != "install") { stopping = false; BPairs.FreezeSpin = false; Scene.Rewind = false; }
+            openMsg = null;
+            if (s != "install") { stopping = false; BPairs.FreezeSpin = false; Scene.Rewind = false; Scene.Hero.Rewind = false; }
             Tr("view -> " + s + " (was " + Screen + ", stopDlg=" + stopDlg + ", engineStarted=" + (instThread != null) + ", instDone=" + instDone + ", instCancel=" + instCancel + ")");
             Screen = s; stopDlg = false;
             View v = Build(s); Scene.SetView(v, true);
@@ -237,7 +238,7 @@ namespace DuskDial.Setup
         void BeginInstall(List<Game> list)
         {
             // the Install screen opens at once (the "is the game running" scan can take seconds); closing in this phase already shows the stop dialog
-            stopping = false; Scene.Rewind = false; installList = list; pendingList = list; instRun = list; instCancel = false; instCancelled = false; instDone = false; iGame = 0; iStep = 0; iFrac = 0; instT0 = Environment.TickCount; lastGi = -1; lastSt = -1;
+            stopping = false; Scene.Rewind = false; Scene.Hero.Rewind = false; installList = list; pendingList = list; instRun = list; instCancel = false; instCancelled = false; instDone = false; iGame = 0; iStep = 0; iFrac = 0; instT0 = Environment.TickCount; lastGi = -1; lastSt = -1;
             Scene.InstallTarget = 3; checking = true; StartRunCheck(list, "install"); Go("install");
         }
         List<Game> pendingList;
@@ -362,6 +363,22 @@ namespace DuskDial.Setup
         }
         void CopyDetails() { try { Clipboard.SetText(Details()); Scene.Announce = S.T("copied"); copiedAt = Environment.TickCount; } catch { } }
         int copiedAt;
-        static void OpenFolder(string p) { try { Process.Start("explorer.exe", "\"" + p + "\""); } catch { } }
+        // "Abrir pasta": explorer.exe with the quoted path. Missing folder = a clear message. Test hook (--test-open-folder-log <file>, honoured only with --isolated): writes the resolved path and the result instead of starting explorer.
+        string openMsg;   // visible one-line message under the success list (folder missing)
+        void OpenFolder(string p)
+        {
+            string res; string args = "\"" + p + "\"";
+            try
+            {
+                if (string.IsNullOrEmpty(p) || !Directory.Exists(p)) { res = "missing"; Scene.Announce = S.T("nofolder"); openMsg = S.T("nofolder"); }
+                else if (opt.OpenLog != null && opt.Isolated) res = "ok(test: explorer not started)";
+                else { Process.Start("explorer.exe", args); res = "ok"; }
+            }
+            catch (Exception ex) { res = "failed: " + ex.GetType().Name; Scene.Announce = S.T("nofolder"); openMsg = S.T("nofolder"); }
+            Refresh();
+            Tr("open folder: path=[" + p + "] args=[" + args + "] result=" + res);
+            if (opt.OpenLog != null && opt.Isolated) { try { File.AppendAllText(opt.OpenLog, "path=" + p + "\r\nargs=" + args + "\r\nresult=" + res + "\r\n", new UTF8Encoding(false)); } catch { } }
+        }
+        public void TestOpenFolder(string p) { OpenFolder(p); }
     }
 }
