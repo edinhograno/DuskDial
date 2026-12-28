@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-27
+## [0.1.0] - 2026-12-28
 ### Added
 - First public release: round dial speedometer (km/h or mph), in-game settings panel (keyboard and gamepad), DuskDial branding.
 - Easy installer `DuskDial-Setup-vX.Y.Z.exe` (double-click, PT/EN, no admin): finds the game and its mods folder by itself (running processes, Windows registry and shortcuts, launcher data, bounded drive scan), backs up the previous version, keeps `DuskDial.ini`, verifies the file hash before replacing it, rolls back on failure, and uninstalls. Published next to the plugin zip; the in-game updater still uses only `DuskDial-vX.Y.Z.zip`.
