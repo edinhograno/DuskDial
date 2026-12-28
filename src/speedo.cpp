@@ -1582,6 +1582,8 @@ static gate::Fade g_menuFade;
 static gate::Learn g_learnReady; static gate::ClockWatch g_clock;
 static constexpr bool kLogDefault = false;   // [Debug] log default (release: off; ini [Debug] log=1 turns it on; the key is never written to a user's ini)
 static bool g_sigFg, g_sigClock, g_sigReady, g_sigExtra, g_dbgLog = kLogDefault;
+typedef BOOL (*VhGetFn)(Vehicle, uint32_t, float*);
+static VhGetFn g_vhGetFn;   // resolved with GetProcAddress (older ViceHook: none -> default tune)
 typedef BOOL (*InViewFn)();
 static InViewFn g_gameInViewFn;   // ViceHook >= 0.10.0; else the foreground-window check below
 static gate::LogState g_logSt;
@@ -1600,6 +1602,7 @@ static void menuGateInit() {
     typedef BOOL (*PhoneOpenFn)();
     PhoneOpenFn po = vh ? reinterpret_cast<PhoneOpenFn>(GetProcAddress(vh, "phoneScreenOpen")) : nullptr;
     if (po) po();   // starts the phone detection (PHONE bit is told from the first opening after this)
+    g_vhGetFn = vh ? reinterpret_cast<VhGetFn>(GetProcAddress(vh, "vehicleHandlingGet")) : nullptr;
     g_gameInViewFn = vh ? reinterpret_cast<InViewFn>(GetProcAddress(vh, "gameInView")) : nullptr;
     gateDebugRead();
     if (g_dbgLog) ddLog("DuskDial gate: ViceHook version=%u (0x%08x) gameState=%s phoneScreenOpen=%s front-check=%s", getHookVersion(), getHookVersion(), g_gameStateFn ? "resolved" : "MISSING", po ? "resolved" : "MISSING", g_gameInViewFn ? "gameInView" : "GetForegroundWindow (fallback)");
@@ -1670,6 +1673,27 @@ static void reportGap(ULONGLONG gapMs) {   // script thread, on resume after a g
     logLine("DuskDial gate: script thread running again");
     g_wdSampled = 0;
 }
+// ---- the car's own gearbox. ViceHook has NO read for the current gear or rpm (checked: main.h, natives.h). What it does expose per vehicle is the gearbox DATA through vehicleHandlingGet
+// (since 0.22 / 0.29.2): VH_HANDLING_GEAR_COUNT (reverse included), VH_HANDLING_GEAR_RATIO(n), VH_HANDLING_UPSHIFT (the share of the rev limit the box shifts up at) and VH_HANDLING_TOP_SPEED (m/s).
+// nr::buildTune turns them into per-car shift speeds; the gear stays an ESTIMATE from speed, but with this car's ratios. Any read that fails or is implausible keeps the fitted default.
+static int g_tuneLogs;
+static bool readCarTune(Vehicle car, nr::Tune& out) {
+    if (!g_vhGetFn) return false;
+    float cnt = 0.f, up = 0.f, top = 0.f, ratio[nr::kMaxGears + 1] = {};
+    if (!g_vhGetFn(car, VH_HANDLING_GEAR_COUNT, &cnt) || !g_vhGetFn(car, VH_HANDLING_UPSHIFT, &up) || !g_vhGetFn(car, VH_HANDLING_TOP_SPEED, &top)) return false;
+    const int count = int(cnt + .5f);
+    if (count < 4 || count > nr::kMaxGears + 1) return false;
+    for (int g = 0; g < count; ++g) if (!g_vhGetFn(car, VH_HANDLING_GEAR_RATIO(g), &ratio[g])) return false;
+    return nr::buildTune(out, count, ratio, up, top);
+}
+static void tuneForCar(Vehicle car, nr::Driver& drv) {   // new vehicle: this car's gearbox, or the default
+    nr::Tune t; const bool ok = readCarTune(car, t);
+    drv.tune = ok ? t : nr::Tune();
+    if (g_dbgLog && g_tuneLogs < 40) {
+        ++g_tuneLogs; char sh[120] = ""; for (int g = 0; ok && g < t.n && g < 9; ++g) { char b[16]; dd_fmt(b, "%s%.0f", g ? " " : "", double(t.shiftKmh[g])); dd_cat(sh, b); }
+        ddLog("DuskDial gear: %s gears=%d shift-up km/h=[%s]", ok ? "car gearbox from handling" : "default tune (handling unavailable)", drv.tune.n, sh);
+    }
+}
 // The dial + panel of one frame. While the menu fade is at 0 NOTHING of the dial is emitted: a pause menu freezes the overlay on the last frame built, and that must be an empty one.
 static void drawDialFrame(bool driving, float shown, float target, float dt) {
     if (toastGame > 0 && !g_open && g_menuFade.f > .004f) drawGameToast();   // the toast hides with the dial (a game menu freezes the last frame)
@@ -1731,6 +1755,7 @@ static void scriptMain() {
             const bool changed = car != simCar;
             bool en = false, rv = false;
             if (want) { en = _UNNAMED::GET_IS_VEHICLE_ENGINE_RUNNING(car) != 0; rv = VEHICLE::VI_IS_VEHICLE_REVERSING(car) != 0; }   // engine native is "inferred-high" in natives.h, both unverified in game
+            if (want && changed) tuneForCar(car, drv);   // before drive(): its reset picks the first gear with this car's gearbox
             const bool fresh = !want || changed || !drv.on;   // skin switch / car entry / on foot: the glyph snaps, no animation
             g_cgear = nr::drive(drv, want, changed, en, rv, target, dt);
             g_nr = drv.sim; g_cgearKnown = drv.gearKnown;

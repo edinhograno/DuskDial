@@ -15,7 +15,34 @@ constexpr float kDown[kGears] = {0.f, 2.8f, 5.0f, 6.1f, 6.1f, 6.1f};            
 constexpr float kMaxKmh = 1000.f;
 constexpr float kKmhToMph = 0.621371f;
 
+// Gearbox tune: rpm per km/h of each forward gear (k) and the rpm under which a gear is left downward (down). The default is the fitted video model above (6 gears);
+// buildTune() derives one from the CAR's own gearbox (handling: gear count, ratios, upshift point, top speed) so shift points scale per car and the top gear is reached before top speed.
+constexpr int kMaxGears = 9;
+struct Tune {
+    int n = kGears; float k[kMaxGears] = {kK[0], kK[1], kK[2], kK[3], kK[4], kK[5]}; float down[kMaxGears] = {kDown[0], kDown[1], kDown[2], kDown[3], kDown[4], kDown[5]};
+    bool custom = false; float shiftKmh[kMaxGears] = {};   // custom: the speed each gear shifts up at (diagnostic)
+};
+// count = gears INCLUDING reverse (VH_HANDLING_GEAR_COUNT), ratio[0..count-1] (0 = reverse, 1 = first, count-1 = top), upshift = VH_HANDLING_UPSHIFT (share of the rev limit the box shifts up at, 0.9 for a banshee),
+// topMs = VH_HANDLING_TOP_SPEED in m/s (the car's estimated top speed). Returns false (tune untouched) for anything implausible: the caller keeps the default.
+inline bool buildTune(Tune& out, int count, const float* ratio, float upshift, float topMs) {
+    if (count < 4 || count > kMaxGears + 1 || !ratio) return false;
+    const int n = count - 1;
+    if (!(upshift >= 0.5f && upshift <= 1.2f) || !(topMs >= 15.f && topMs <= 250.f)) return false;
+    for (int g = 1; g <= n; ++g) if (!(ratio[g] > 0.1f && ratio[g] < 10.f) || (g > 1 && ratio[g] >= ratio[g - 1])) return false;   // forward ratios positive and strictly falling
+    const float vTop = topMs * 3.6f; Tune t; t.n = n; t.custom = true;
+    for (int g = 0; g < kMaxGears; ++g) { t.k[g] = 0.f; t.down[g] = 0.f; t.shiftKmh[g] = 0.f; }
+    float vUp[kMaxGears + 1] = {};
+    for (int g = 1; g <= n; ++g) vUp[g] = upshift * vTop * ratio[n] / ratio[g];   // speed where gear g reaches the shift point: rev share ~ speed * ratio, the top gear peaks at top speed
+    for (int g = 1; g <= n; ++g) {
+        t.k[g - 1] = kShiftUp / vUp[g]; t.shiftKmh[g - 1] = vUp[g];
+        float vDown = 0.4f * vTop * ratio[n] / ratio[g];                                 // leave a gear downward at 40% of the rev limit
+        if (g > 1 && vDown > 0.85f * vUp[g - 1]) vDown = 0.85f * vUp[g - 1];             // always under the speed the lower gear shifts up at (hysteresis)
+        t.down[g - 1] = g > 1 ? t.k[g - 1] * vDown : 0.f;
+    }
+    out = t; return true;
+}
 struct Sim {
+    Tune t;               // this car's gearbox (default: the fitted model)
     float rpm = kIdle;    // needle value on the 0..10 scale
     int gear = 1;         // 1..6 forward, 0 = N, -1 = R
     float shiftT = 0.f;   // seconds left of the current shift
@@ -24,19 +51,21 @@ struct Sim {
 };
 
 inline float cleanKmh(float v) { return (v >= 0.f && v <= kMaxKmh) ? v : (v > kMaxKmh ? kMaxKmh : 0.f); }   // NaN, negative -> 0
-inline float rpmFor(float kmh, int gear) { const float r = kK[gear < 1 ? 0 : gear > kGears ? kGears - 1 : gear - 1] * kmh; return r > kIdle ? r : kIdle; }
+inline float rpmFor(const Tune& t, float kmh, int gear) { const float r = t.k[gear < 1 ? 0 : gear > t.n ? t.n - 1 : gear - 1] * kmh; return r > kIdle ? r : kIdle; }
+inline float rpmFor(float kmh, int gear) { return rpmFor(Tune(), kmh, gear); }
 
 // first forward gear whose rpm is below the upshift point (used when entering a moving car / leaving R or N)
-inline int pickGear(float kmh) {
+inline int pickGear(const Tune& t, float kmh) {
     kmh = cleanKmh(kmh);
-    for (int g = 1; g < kGears; ++g) if (kK[g - 1] * kmh < kShiftUp) return g;
-    return kGears;
+    for (int g = 1; g < t.n; ++g) if (t.k[g - 1] * kmh < kShiftUp) return g;
+    return t.n;
 }
+inline int pickGear(float kmh) { return pickGear(Tune(), kmh); }
 inline void reset(Sim& s, float kmh, bool engineOn) {
-    s = Sim();
+    const Tune keep = s.t; s = Sim(); s.t = keep;   // the car's gearbox survives a reset
     if (!engineOn) { s.gear = 0; s.rpm = 0.f; return; }
-    s.gear = pickGear(kmh);
-    s.rpm = rpmFor(cleanKmh(kmh), s.gear);
+    s.gear = pickGear(s.t, kmh);
+    s.rpm = rpmFor(s.t, cleanKmh(kmh), s.gear);
     if (s.rpm > kCap) s.rpm = kCap;
 }
 // One time step. kmh is ALWAYS km/h (the unit setting only changes what is shown). dt in seconds.
@@ -47,17 +76,17 @@ inline void step(Sim& s, float dt, float kmh, bool reverse, bool engineOn) {
     if (!engineOn) {   // N, needle falls to 0
         s.gear = 0; s.shiftT = 0.f; s.floor = 0.f; s.up = false; target = 0.f;
     } else if (reverse) {   // R: gear-1 ratio, no shifting
-        s.gear = -1; s.shiftT = 0.f; s.floor = 0.f; s.up = false; target = rpmFor(kmh, 1);
+        s.gear = -1; s.shiftT = 0.f; s.floor = 0.f; s.up = false; target = rpmFor(s.t, kmh, 1);
     } else {
-        if (s.gear < 1) { s.gear = pickGear(kmh); s.shiftT = 0.f; s.floor = 0.f; s.up = false; }   // from N / R
+        if (s.gear < 1) { s.gear = pickGear(s.t, kmh); s.shiftT = 0.f; s.floor = 0.f; s.up = false; }   // from N / R
         if (s.shiftT > 0.f) s.shiftT -= dt;
         else {
-            const float r = rpmFor(kmh, s.gear);
-            if (r >= kShiftUp && s.gear < kGears) { ++s.gear; s.shiftT = kShiftTime; s.up = true; s.floor = kPostUp; }
-            else if (s.gear > 1 && kK[s.gear - 1] * kmh < kDown[s.gear - 1]) { --s.gear; s.shiftT = kShiftTime; s.up = false; s.floor = 0.f; }
+            const float r = rpmFor(s.t, kmh, s.gear);
+            if (r >= kShiftUp && s.gear < s.t.n) { ++s.gear; s.shiftT = kShiftTime; s.up = true; s.floor = kPostUp; }
+            else if (s.gear > 1 && s.t.k[s.gear - 1] * kmh < s.t.down[s.gear - 1]) { --s.gear; s.shiftT = kShiftTime; s.up = false; s.floor = 0.f; }
         }
-        if (s.floor > 0.f && kK[s.gear - 1] * kmh >= s.floor) s.floor = 0.f;
-        target = rpmFor(kmh, s.gear);
+        if (s.floor > 0.f && s.t.k[s.gear - 1] * kmh >= s.floor) s.floor = 0.f;
+        target = rpmFor(s.t, kmh, s.gear);
         if (target < s.floor) target = s.floor;
         if (target > kCap) target = kCap;
     }
@@ -103,15 +132,15 @@ inline void probe(Probe& p, bool fresh, bool engNative, bool revNative, float km
 
 // Per-frame driver used by scriptMain for the skins that show a gear (Nightrun and Coastline: estimated gear 1-6 / R / N).
 // The sim is stepped whenever EITHER skin is active, so switching skins while driving never shows a stale model.
-struct Driver { Probe probe; Sim sim; bool on = false; bool gearKnown = true; };
+struct Driver { Probe probe; Sim sim; Tune tune; bool on = false; bool gearKnown = true; };   // tune: the current car's gearbox, set by the caller when the vehicle changes (default = fitted model)
 // want = player drives a land vehicle and one of the two skins is selected; carChanged = vehicle handle differs from last frame.
 // engNative / revNative are only read when want is true. Returns the estimated gear char: '1'..'6' forward, 'R' reverse, 'N' engine off (both skins show it; same sim).
 inline char drive(Driver& d, bool want, bool carChanged, bool engNative, bool revNative, float kmh, float dt) {
-    if (!want) { d.on = false; d.probe = Probe(); reset(d.sim, 0.f, true); d.gearKnown = true; return '1'; }
+    if (!want) { d.on = false; d.probe = Probe(); d.sim.t = Tune(); reset(d.sim, 0.f, true); d.gearKnown = true; return '1'; }
     const bool fresh = !d.on || carChanged;
     bool eng = true, rev = false;
     probe(d.probe, fresh, engNative, revNative, kmh, dt, eng, rev);
-    if (fresh) reset(d.sim, kmh, eng);
+    if (fresh) { d.sim.t = d.tune; reset(d.sim, kmh, eng); }
     d.on = true;
     step(d.sim, dt, kmh, rev, eng);
     d.gearKnown = d.probe.engSeen;   // no engine native answer yet: show no gear glyph rather than an invented one
