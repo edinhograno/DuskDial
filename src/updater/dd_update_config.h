@@ -1,6 +1,6 @@
 // DuskDial updater: the ONLY file the release script / user edits (scripts\set-repo.ps1 fills the quoted values).
 #pragma once
-#define DD_VERSION        "0.1.0"          // local version, SemVer X.Y.Z
+#define DD_VERSION        "0.2.0"          // local version, SemVer X.Y.Z
 #define DD_REPO_OWNER     "edinhograno"
 #define DD_REPO_NAME      "DuskDial"
 #define DD_ASSET_PREFIX   "DuskDial-v"     // zip = DD_ASSET_PREFIX + X.Y.Z + ".zip"

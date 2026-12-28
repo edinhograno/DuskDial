@@ -14,6 +14,7 @@
 
 #include "natives.h"
 #include "logo_data.h"
+#include "nightrun_sim.h"
 
 static HMODULE g_module;
 static char g_ini[MAX_PATH];
@@ -193,7 +194,8 @@ static int anyKey() {
 
 // ---------------------------------------------------------------- drawing helpers (design units: 500 canvas, origin = dial center)
 static float g_cx, g_cy, g_s, g_asp = 16.f / 9.f, g_alpha = 1.f;
-static int g_fontBig = 0;
+static bool g_thumb;     // true while drawSkinThumb renders (small preview in the skin selector): Nightrun uses a fixed demo state (40 km/h, gear 1), Dusk drops its second line; the real sim is untouched
+static int g_fontBig = 0, g_fontNr = 0, g_fontNrM = 0;   // Nightrun: Bahnschrift 700 / 500 (fallback: built-in fonts)
 static uint32_t col(unsigned rgb, float a = 1.f) {
     const float al = fminf(1.f, fmaxf(0.f, a * g_alpha));
     return (rgb << 8) | uint32_t(al * 255.f + .5f);
@@ -304,9 +306,208 @@ static void drawDial(float kmhShown, float kmhNum) {
         float p[2]; pt(0, L.numBase - L.numPx * 0.92f, p);
         drawTextFont(b, p[0], p[1], L.numPx * g_s, col(C("speedText")), 1, g_fontBig);
     }
-    if (N("showMph") > .5f) {
+    if (N("showMph") > .5f && !g_thumb) {   // thumbnail: no second line (it collides with the unit label at that size); real dial pixels unchanged
         if (mph) sprintf_s(b, "%d km/h", int(kmhNum + .5f)); else sprintf_s(b, "%d mph", int(kmhNum * 0.621371f + .5f));
         text(b, 0, L.subBase, L.subPx, C("mphText"), 1, 0);
+    }
+}
+
+// ---------------------------------------------------------------- skin "Nightrun": blue neon tachometer (design: skin2/SPEC.md + skin2/preview.html, constants copied 1:1)
+// All geometry is in the SPEC's reference pixels (ref.png, centre = gauge centre, angles clockwise from +X) times nrd::kU.
+// RPM needle and gear digit come from the speed-only model in nightrun_sim.h (the game exposes neither): the RPM is ESTIMATED.
+static nr::Sim g_nr;     // advanced once per frame by scriptMain, never by a draw function
+namespace nrd {
+constexpr float kU = 1.7f;   // reference px -> design units: ring outer 134.5 -> 228.7 (Dusk body R = 234.1), same on-screen size class
+constexpr float kA0 = 135.f, kSweep = 270.f;
+static void P(float deg, float r, float* o) { const float t = deg * kPi / 180.f; pt(cosf(t) * r * kU, sinf(t) * r * kU, o); }
+static void XY(float x, float y, float* o) { pt(x * kU, y * kU, o); }
+constexpr unsigned rgb(int r, int g, int b) { return (unsigned(r) << 16) | (unsigned(g) << 8) | unsigned(b); }
+static void sector(float a0, float a1, float r0, float r1, unsigned c, float al) {
+    float xy[8]; P(a0, r0, xy); P(a0, r1, xy + 2); P(a1, r1, xy + 4); P(a1, r0, xy + 6);
+    drawPoly(xy, 4, col(c, al));
+}
+static void arcBand(float a0, float a1, float r0, float r1, float step, unsigned c, float al, float ov = 0.f) {
+    for (float a = a0; a < a1 - 1e-3f; a += step) sector(a, fminf(a1, a + step + ov), r0, r1, c, al);
+}
+// butt-ended stroke between two points (ref px), ends optionally extended (e0/e1) so right-angle joints close like a miter
+static void seg(float x0, float y0, float x1, float y1, float w, unsigned c, float al, float e0 = 0.f, float e1 = 0.f) {
+    float dx = x1 - x0, dy = y1 - y0; const float l = sqrtf(dx * dx + dy * dy);
+    if (l < 1e-4f) return;
+    dx /= l; dy /= l;
+    const float nx = -dy * w * .5f, ny = dx * w * .5f;
+    x0 -= dx * e0; y0 -= dy * e0; x1 += dx * e1; y1 += dy * e1;
+    float xy[8]; XY(x0 + nx, y0 + ny, xy); XY(x1 + nx, y1 + ny, xy + 2); XY(x1 - nx, y1 - ny, xy + 4); XY(x0 - nx, y0 - ny, xy + 6);
+    drawPoly(xy, 4, col(c, al));
+}
+static void radial(float deg, float r0, float r1, float w, unsigned c, float al) {
+    const float t = deg * kPi / 180.f, cs = cosf(t), sn = sinf(t);
+    seg(cs * r0, sn * r0, cs * r1, sn * r1, w, c, al);
+}
+// tapered needle piece: half widths h0 -> h1 from (x0,y0) to (x1,y1)
+static void taper(float x0, float y0, float x1, float y1, float h0, float h1, unsigned c, float al) {
+    float dx = x1 - x0, dy = y1 - y0; const float l = sqrtf(dx * dx + dy * dy);
+    if (l < 1e-4f) return;
+    const float nx = -dy / l, ny = dx / l;
+    float xy[8]; XY(x0 + nx * h0, y0 + ny * h0, xy); XY(x1 + nx * h1, y1 + ny * h1, xy + 2); XY(x1 - nx * h1, y1 - ny * h1, xy + 4); XY(x0 - nx * h0, y0 - ny * h0, xy + 6);
+    drawPoly(xy, 4, col(c, al));
+}
+static void ctext(const char* s, float x, float y, float em, unsigned c, float al, int font) {   // centred, (x,y) = visual centre of capitals
+    float p[2]; XY(x, y - em * .62f, p);
+    drawTextFont(s, p[0], p[1], em * kU * g_s, col(c, al), 1, font);
+}
+static void spaced(const char* s, float x, float y, float pitch, float em, unsigned c, float al, int font) {   // x-scale emulation: one glyph at a time, wider pitch
+    const int n = int(strlen(s)); char b[2] = {0, 0};
+    for (int i = 0; i < n; ++i) { b[0] = s[i]; ctext(b, x + (float(i) - float(n - 1) * .5f) * pitch, y, em, c, al, font); }
+}
+// squarish vector digits (preview.html GL table): polylines in a unit box
+static const float kG0[] = {5, 0,0, 1,0, 1,1, 0,1, 0,0, 0};
+static const float kG1[] = {3, .15f,.25f, .6f,0, .6f,1, 0};
+static const float kG2[] = {6, 0,0, 1,0, 1,.5f, 0,.5f, 0,1, 1,1, 0};
+static const float kG3[] = {4, 0,0, 1,0, 1,1, 0,1, 2, .3f,.5f, 1,.5f, 0};
+static const float kG4[] = {3, 0,0, 0,.58f, 1,.58f, 2, .76f,0, .76f,1, 0};
+static const float kG5[] = {6, 1,0, 0,0, 0,.5f, 1,.5f, 1,1, 0,1, 0};
+static const float kG6[] = {6, 1,0, 0,0, 0,1, 1,1, 1,.5f, 0,.5f, 0};
+static const float kG7[] = {3, 0,0, 1,0, .4f,1, 0};
+static const float kG8[] = {5, 0,0, 1,0, 1,1, 0,1, 0,0, 2, 0,.5f, 1,.5f, 0};
+static const float kG9[] = {6, 1,.5f, 0,.5f, 0,0, 1,0, 1,1, 0,1, 0};
+static const float* const kGl[10] = {kG0, kG1, kG2, kG3, kG4, kG5, kG6, kG7, kG8, kG9};
+static void vdigit(int d, float cx, float cy, float w, float h, float sw) {
+    if (d < 0 || d > 9) return;
+    const unsigned c = rgb(228, 228, 236);
+    for (int pass = 0; pass < 2; ++pass) {   // pass 0 = soft glow (shadowBlur 3), pass 1 = stroke
+        const float* q = kGl[d];
+        while (*q > 0.f) {
+            const int n = int(*q++);
+            for (int i = 0; i + 1 < n; ++i) {
+                const float x0 = cx + (q[i * 2] - .5f) * w, y0 = cy + (q[i * 2 + 1] - .5f) * h, x1 = cx + (q[i * 2 + 2] - .5f) * w, y1 = cy + (q[i * 2 + 3] - .5f) * h;
+                const float e = sw * .5f;
+                seg(x0, y0, x1, y1, pass ? sw : sw + 3.5f, c, pass ? 1.f : .10f, i > 0 ? e : 0.f, i + 2 < n ? e : 0.f);
+            }
+            q += n * 2;
+        }
+    }
+}
+static unsigned ringCol(float f) {   // radial fill of the neon ring: 0 dark navy edge ... 1 outer edge (SPEC layer 2)
+    static const float st[5] = {0.f, .22f, .5f, .78f, 1.f};
+    static const unsigned cs[5] = {rgb(37, 56, 133), rgb(34, 102, 226), rgb(42, 136, 250), rgb(34, 112, 236), rgb(30, 90, 215)};
+    for (int i = 0; i < 4; ++i) if (f <= st[i + 1]) return mixc(cs[i], cs[i + 1], (f - st[i]) / (st[i + 1] - st[i]));
+    return cs[4];
+}
+}  // namespace nrd
+
+static void drawNightrun(float, float kmhNum) {
+    using namespace nrd;
+    const bool mph = N("unit") > .5f;
+    nr::Sim demo; demo.rpm = 5.6f; demo.gear = 1;   // thumbnail: 40 km/h in gear 1
+    const nr::Sim& S = g_thumb ? demo : g_nr;
+    const float rpm = fminf(10.f, fmaxf(0.f, S.rpm)), needleA = kA0 + rpm * 27.f, aEnd = kA0 + kSweep;
+    // 1. dark disc, full above y=+50, fading to 0 at y=+96, feathered edge
+    {
+        const float yc = 50.f, rr[3] = {126.f, 125.f, 124.f}, al[3] = {.13f, .13f, .12f};
+        for (int k = 0; k < 3; ++k) {
+            const float a2 = asinf(yc / rr[k]) * 180.f / kPi; float xy[40]; int n = 0;
+            for (int i = 0; i <= 18; ++i, ++n) P(180.f - a2 + (180.f + 2.f * a2) * float(i) / 18.f, rr[k], xy + n * 2);
+            drawPoly(xy, n, col(rgb(8, 10, 20), al[k]));
+        }
+        // vertical fade y=+50 -> +96: real gradient rects (drawGradient is interpolated by the GPU, so no banding; stacked low-alpha slices
+        // lose to 8-bit blend rounding). 8 bands, each as wide as the circle at its bottom edge (inside the disc: the top corners of each band fall inside the circle by up to ~6 design px where the alpha is already < 0.05).
+        const int NB = 8; const float R = 126.f, dyb = 46.f / float(NB);
+        for (int j = 0; j < NB; ++j) {
+            const float y0 = yc + dyb * float(j), y1 = y0 + dyb, hw = sqrtf(R * R - y1 * y1);
+            const float f0 = 1.f - dyb * float(j) / 46.f, f1 = 1.f - dyb * float(j + 1) / 46.f;
+            float tl[2]; XY(-hw, y0, tl);
+            drawGradient(tl[0], tl[1], 2.f * hw * kU * g_s / g_asp, dyb * kU * g_s, col(rgb(8, 10, 20), .38f * f0), col(rgb(8, 10, 20), .38f * f1), 0, 0.f, 0.f);
+        }
+    }
+    // 2. neon ring + halos (+ the glow the preview gets from shadowBlur 9)
+    {
+        const float hs = 13.5f;
+        static const float inR[5] = {108.f, 113.f, 117.5f, 120.f, 122.5f}, inA[4] = {.03f, .06f, .10f, .17f};
+        for (int i = 0; i < 4; ++i) arcBand(kA0, aEnd, inR[i], inR[i + 1], hs, rgb(30, 100, 240), inA[i]);
+        static const float ouR[4] = {134.5f, 137.f, 140.5f, 148.f}, ouA[3] = {.20f, .09f, .04f};
+        for (int i = 0; i < 3; ++i) arcBand(kA0, aEnd, ouR[i], ouR[i + 1], hs, rgb(40, 115, 240), ouA[i]);
+        for (int i = 0; i < 5; ++i) {   // 5 radial bands of the 12 px ring, colour sampled at the band centre
+            const float r0 = 122.5f + 2.4f * float(i);
+            arcBand(kA0, aEnd, r0, r0 + 2.4f, 9.f, ringCol((float(i) + .5f) / 5.f), 1.f, .3f);
+        }
+        for (int i = 1; i < 10; ++i) { const float c = kA0 + 27.f * float(i); sector(c - .5f, c + .5f, 122.5f, 134.5f, rgb(12, 24, 70), .45f); }
+    }
+    // 3. haze under the white arc: sector r79..99, alpha grows along the angle (t^1.3) and radially
+    if (needleA > kA0 + .01f) {
+        const float span = needleA - kA0, hstep = 6.f; const int n = int(ceilf(span / hstep));
+        for (int i = 0; i < n; ++i) {
+            const float a1 = kA0 + hstep * float(i), a2 = fminf(needleA, a1 + hstep), t = ((a1 + a2) * .5f - kA0) / span, k = powf(t, 1.3f);
+            sector(a1, a2, 79.f, 89.f, rgb(190, 185, 195), .075f * k);
+            sector(a1, a2, 89.f, 99.f, rgb(190, 185, 195), .225f * k);
+        }
+    }
+    // 4. red zone 8.48 -> 10 at r103: width 6.5, alpha 1 -> .65, fade-in over the first ~5 deg; wide soft under-stroke
+    {
+        const float ra = kA0 + 8.48f * 27.f; const float rstep = 1.5f; const int n = int(ceilf((aEnd - ra) / rstep));
+        for (int i = 0; i < n; ++i) {
+            const float a1 = ra + rstep * float(i), a2 = fminf(aEnd, a1 + rstep), f = 1.f - .35f * float(i) / float(n), fin = fminf(1.f, .2f + float(i) * rstep / 5.f);
+            sector(a1, a2, 98.f, 108.f, rgb(230, 30, 45), .12f * f * fin);
+            sector(a1, a2, 103.f - 3.25f, 103.f + 3.25f, rgb(218, 62, 66), f * fin);
+        }
+    }
+    // 5. white progress arc r100.6, width 3.4, soft glow
+    if (needleA > kA0 + .01f) {
+        arcBand(kA0, needleA, 100.6f - 3.7f, 100.6f + 3.7f, 9.f, rgb(255, 255, 255), .14f);
+        arcBand(kA0, needleA, 100.6f - 1.7f, 100.6f + 1.7f, 9.f, rgb(228, 230, 235), 1.f);
+    }
+    // 6. ticks: majors r101.5..108 (+glow), minors 4 per interval, none inside the red zone
+    for (int i = 0; i <= 10; ++i) {
+        if (i < 10) for (int j = 1; j < 5; ++j) {
+            const float v = float(i) + float(j) / 5.f;
+            if (v >= 8.48f) continue;
+            const bool hot = v >= 7.f;
+            radial(kA0 + v * 27.f, hot ? 103.5f : 102.5f, hot ? 107.5f : 107.f, 1.6f, hot ? rgb(170, 185, 210) : rgb(150, 172, 205), hot ? .3f : .18f);
+        }
+        const float a = kA0 + float(i) * 27.f;
+        radial(a, 101.5f, 108.f, 4.5f, rgb(220, 235, 255), .12f);
+        radial(a, 101.5f, 108.f, 1.7f, rgb(214, 222, 232), 1.f);
+    }
+    // 8. needle r16 -> 107: bloom, halo, mid glow, tapered body, bright core; alpha ramp .15 (hub) / .6 (45%) / 1 (tip)
+    {
+        const float t = needleA * kPi / 180.f, ca = cosf(t), sa = sinf(t), rin = 16.f, rout = 107.f;
+        const int NP = 5;
+        for (int k = 0; k < NP; ++k) {
+            const float f0 = float(k) / float(NP), f1 = float(k + 1) / float(NP), fm = (f0 + f1) * .5f;
+            const float ramp = fm < .45f ? .15f + .45f * fm / .45f : .6f + .4f * (fm - .45f) / .55f;
+            const float r0 = rin + (rout - rin) * f0, r1 = rin + (rout - rin) * f1;
+            const float x0 = ca * r0, y0 = sa * r0, x1 = ca * r1, y1 = sa * r1;
+            taper(x0, y0, x1, y1, 26.f, 26.f, rgb(220, 20, 30), .08f * ramp);
+            taper(x0, y0, x1, y1, 15.f, 15.f, rgb(220, 20, 30), .11f * ramp);
+            taper(x0, y0, x1, y1, 9.f, 9.f, rgb(225, 20, 30), .30f * ramp);
+            taper(x0, y0, x1, y1, 5.5f, 5.5f, rgb(225, 20, 30), .45f * ramp);
+            taper(x0, y0, x1, y1, 3.4f, 3.4f, rgb(240, 40, 50), .70f * ramp);
+            taper(x0, y0, x1, y1, .45f + .75f * f0, .45f + .75f * f1, rgb(255, 115, 95), ramp);
+            taper(x0, y0, x1, y1, .25f + .55f * f0, .25f + .55f * f1, rgb(255, 215, 190), ramp);
+        }
+    }
+    // 7. numerals 0..10 at r87.6 (drawn above the needle, as in the preview)
+    {
+        static const float dev[11] = {3.8f, 3.7f, 1.1f, -.6f, -1.3f, -.5f, -.1f, -.2f, -1.1f, -3.5f, -3.2f};
+        for (int i = 0; i <= 10; ++i) {
+            const float a = (kA0 + 27.f * float(i) + dev[i]) * kPi / 180.f; char b[4]; sprintf_s(b, "%d", i);
+            ctext(b, cosf(a) * 87.6f, sinf(a) * 87.6f + 1.9f, 14.f, rgb(225, 228, 235), 1.f, g_fontNr);
+        }
+    }
+    if (needleA > kA0 + .01f) radial(needleA, 101.f, 108.f, 2.f, rgb(245, 225, 228), 1.f);
+    // 9. centre texts (static)
+    {
+        char b[8]; const int v = nr::displaySpeed(g_thumb ? 40.f : kmhNum, mph); sprintf_s(b, "%d", v);
+        const int n = int(strlen(b));
+        for (int i = 0; i < n; ++i) vdigit(b[i] - '0', 257.f - 257.2f + (float(i) - float(n - 1) * .5f) * (n == 1 ? 0.f : 29.f), 189.f - 188.1f, n == 1 ? 23.f : 19.f, 19.5f, 4.5f);
+        if (mph) spaced("MPH", -.2f, 213.5f - 188.1f, 9.5f, 10.f, rgb(190, 190, 200), 1.f, g_fontNrM);
+        else ctext("km/h", -.2f, 213.5f - 188.1f, 10.f, rgb(190, 190, 200), 1.f, g_fontNrM);
+        if (!g_thumb) {
+            spaced("RPM", .8f, 140.8f - 188.1f, 8.f, 5.8f, rgb(195, 195, 205), .9f, g_fontNr);
+            spaced("X1000", .1f, 146.8f - 188.1f, 4.8f, 5.8f, rgb(120, 125, 135), 1.f, g_fontNr);
+        }
+        const char gc[2] = {nr::gearChar(S), 0}; const float gx = .5f, gy = 240.3f - 188.1f;
+        ctext(gc, gx - .5f, gy - 1.f, 17.5f, rgb(255, 255, 255), .08f, g_fontNr); ctext(gc, gx + .5f, gy + 1.f, 17.5f, rgb(255, 255, 255), .08f, g_fontNr);
+        ctext(gc, gx - .6f, gy, 17.5f, rgb(228, 229, 238), 1.f, g_fontNr); ctext(gc, gx + .6f, gy, 17.5f, rgb(228, 229, 238), 1.f, g_fontNr);   // two offset passes = wider glyph (x-scale 1.7 in the preview)
     }
 }
 
@@ -331,11 +532,20 @@ static unsigned hsv2rgb(float h, float s, float v) {
     return (unsigned(((r + m) * 255) + .5f) << 16) | (unsigned(((g + m) * 255) + .5f) << 8) | unsigned(((b + m) * 255) + .5f);
 }
 static int g_nSkins = 1;   // set from the skin table; the selector row shows only with 2+ skins
+static bool skinFallbackCheck();
+static bool skinIs(const char* id);   // selected skin has this id (defined with the skin table)
+// Rows a skin cannot use are HIDDEN (not disabled): the selector with fewer than 2 skins; under Nightrun (fixed palette, no ring thickness / second line) the whole Cores tab, ringW and showMph. Dusk's saved values stay untouched in the ini.
+static bool rowHidden(const Item& it) {
+    if (!strcmp(it.key, "skin")) return g_nSkins < 2;
+    if (!skinIs("nightrun")) return false;
+    return it.tab == 2 || !strcmp(it.key, "showMph") || !strcmp(it.key, "ringW") || !strcmp(it.key, "smooth");   // smooth = Dusk needle only; Nightrun's needle is the RPM model
+}
+static float capH() { return skinIs("nightrun") ? 88.f : 34.f; }   // height of the "Cores do estilo" caption block on the Cores tab
 static int rowsOfTab(int t, int* idx) {
     int n = 0;
     for (int i = 0; i < kN; ++i) {
         if (g_items[i].tab != t) continue;
-        if (!strcmp(g_items[i].key, "skin") && g_nSkins < 2) continue;
+        if (rowHidden(g_items[i])) continue;
         idx[n++] = i;
     }
     return n;
@@ -435,7 +645,7 @@ static const char* itemLabel(const Item& it) {
         {"ringHigh", "Anel alto", "Ring high"}, {"ringBase", "Anel base", "Ring base"}, {"fillLow", "Início", "Start"}, {"fillHigh", "Fim", "End"},
         {"housing", "Corpo", "Housing"}, {"track", "Trilho", "Track"}, {"tick", "Marcas", "Ticks"}, {"labels", "Números da escala", "Scale numbers"},
         {"needle", "Agulha", "Needle"}, {"hub", "Hub", "Hub"}, {"speedText", "Velocidade", "Speed"}, {"mphText", "Linha secundária (texto)", "Second line text"},
-        {"toggleKey", "Abrir painel", "Open panel"}, {"padOpen", "Combo no controle", "Controller combo"}, {"padFast", "Botão ×10", "×10 button"}, {"skin", "Skin", "Skin"}, {"panScale", "Tamanho do painel", "Panel size"},
+        {"toggleKey", "Abrir painel", "Open panel"}, {"padOpen", "Combo no controle", "Controller combo"}, {"padFast", "Botão ×10", "×10 button"}, {"skin", "Estilo", "Style"}, {"panScale", "Tamanho do painel", "Panel size"},
         {"padStick", "Analógico esquerdo", "Left stick"}, {"padHints", "Mostrar dicas", "Show hints"}, {"lang", "Idioma", "Language"}, {"updCheck", "Verificar ao iniciar o jogo", "Check on game start"}, {"updNotify", "Avisar no jogo", "Notify in game"}, {"updChannel", "Canal", "Channel"}};
     for (auto& e : t) if (!strcmp(e.k, it.key)) return pt() ? e.p : e.e;
     return it.label;
@@ -486,7 +696,7 @@ static void resetScope(int tab /* -1 = all */) {
     ++g_undoGroup;
     for (int i = 0; i < kN; ++i) {
         Item& it = g_items[i];
-        if ((tab >= 0 && it.tab != tab) || !strcmp(it.key, "lang") || !strcmp(it.key, "tipSeen")) continue;
+        if ((tab >= 0 && (it.tab != tab || rowHidden(it))) || !strcmp(it.key, "lang") || !strcmp(it.key, "tipSeen")) continue;   // a tab reset never touches rows hidden by the current skin (Dusk colours stay intact under Nightrun)
         pushUndo(i, g_undoGroup, false); resetItem(it);
     }
     g_dirtyT = .4f; toast(g_usingPad ? TR("Voltou ao padrão · Y desfaz", "Back to defaults · Y undoes") : TR("Voltou ao padrão · Ctrl+Z desfaz", "Back to defaults · Ctrl+Z undoes"), 's');
@@ -563,8 +773,8 @@ static const char* groupOf(const char* key) {
     return nullptr;
 }
 static void panelInput(float dt) {
-    int idx[32]; const int ni = rowsOfTab(g_tab, idx), lead = leadRows(g_tab), n = lead + ni + 1;
-    if (take(VK_F5)) { loadAll(); toast(TR("Configuração recarregada", "Config reloaded"), 's'); }
+    int idx[32]; const int ni = rowsOfTab(g_tab, idx), lead = leadRows(g_tab), n = lead + ni + (ni == 0 && lead == 0 ? 0 : 1);   // no rows at all (Cores under Nightrun): no dead reset action either
+    if (take(VK_F5)) { loadAll(); skinFallbackCheck(); toast(TR("Configuração recarregada", "Config reloaded"), 's'); }
     if (g_waitKey == 2) {   // armed: wait until EVERY key is up (the Enter that started the capture must not be read as the new key), dropping stale presses
         bool held = false; for (int k = 8; k < 0xC0; ++k) if (k != VK_LBUTTON && k != VK_RBUTTON && k != VK_MBUTTON && keyIsDown(k)) { held = true; break; }
         for (auto& w : g_pressed) w.store(0);
@@ -587,14 +797,15 @@ static void panelInput(float dt) {
         return;
     }
     if (a.undo) { doUndo(); return; }
-    if (a.reset) { g_dlg = 1; g_dlgF = 0; return; }
+    if (a.reset && n > 0) { g_dlg = 1; g_dlgF = 0; return; }
     if (a.resetAll) { g_dlg = 2; g_dlgF = 0; return; }
     if (a.back) { g_open = false; return; }
-    if (a.down) g_row = (g_row + 1) % n;
-    if (a.up) g_row = (g_row + n - 1) % n;
+    if (a.down && n > 0) g_row = (g_row + 1) % n;
+    if (a.up && n > 0) g_row = (g_row + n - 1) % n;
     if (a.tabN) { g_tab = (g_tab + 1) % kNumTabs; g_row = 0; g_scroll = 0; }
     if (a.tabP) { g_tab = (g_tab + kNumTabs - 1) % kNumTabs; g_row = 0; g_scroll = 0; }
     if (g_row >= n) g_row = 0;
+    if (n == 0) return;
     if (g_row < lead) {  // updates action row: [Verificar agora] [Atualizar agora]
         if (a.left) g_actCol = 0;
         if (a.right) g_actCol = (g_upd.state == U_AVAILABLE || g_upd.state == U_READY || g_upd.state == U_ROLLED) ? 1 : 0;
@@ -672,6 +883,7 @@ static const char* anchorName(const char* a) {
 }
 static const char* skinName(int i);
 static const char* skinCaption(int i);
+static int skinIndex();
 static void drawSkinThumb(int i, float cx, float cy, float diamFrac);   // renders the skin's own draw function at 40 km/h, small
 static void psNames(const char* in, char* out, size_t cap) {   // Xbox token -> PlayStation name, token by token ('+' and ' / ' separators kept)
     struct M { const char* x; const char* p; } t[] = {{"LB", "L1"}, {"RB", "R1"}, {"LT", "L2"}, {"RT", "R2"}, {"VIEW", "Create"}, {"Y", "Triângulo"}, {"LS", "L3"}, {"RS", "R3"}};
@@ -712,7 +924,7 @@ static void drawHint(float x, float y, float w, float k) {
         const Item* cur = (g_row >= lead && g_row - lead < ni) ? &g_items[idx[g_row - lead]] : nullptr;
         const bool colr = cur && cur->kind == K_COLOR, fastable = cur && (cur->kind == K_NUM || colr);
         items[n++] = {mv, TR("Mover", "Move"), true};   // Mover is required (R17 regression: it was optional and got dropped)
-        items[n++] = {ch, TR("Alterar", "Change"), true};                      // 'Alterar' is never dropped
+        if (!(ni == 0 && lead == 0)) items[n++] = {ch, TR("Alterar", "Change"), true};   // 'Alterar' is never dropped, except on a tab with nothing to change (Cores under Nightrun)
         if (fastable) items[n++] = {fm, "\xC3\x97" "10", true};                // Shift x10 / pad fast button
         items[n++] = colr ? H{cm, TR("Modo", "Mode"), false} : H{tb, TR("Aba", "Tab"), !pad};   // keyboard: Tab is the ONLY tab key, so Aba is required there (pad keeps it optional: LB/RB is obvious)
         items[n++] = {bk, TR("Voltar", "Back"), true};                          // 'Esc Voltar' is never dropped
@@ -767,8 +979,8 @@ static void updStatus(char* out, size_t cap, unsigned* rgb) {
 struct Geo { float rowY[40], rowHt[40], hdrY[40]; const char* hdr[40]; float total; int n, lead, ni, idx[32]; };
 constexpr float kChipExtra = 96.f, kPickerH = 130.f, kAboutH = 142.f, kGroupH = 36.f, kPadTestH = 84.f;
 static void tabGeo(int tab, int focusRow, Geo& g) {
-    g.ni = rowsOfTab(tab, g.idx); g.lead = leadRows(tab); g.n = g.lead + g.ni + 1;
-    float yy0 = 6.f;   // top padding so the focus ring of the first row is never clipped
+    g.ni = rowsOfTab(tab, g.idx); g.lead = leadRows(tab); g.n = g.lead + g.ni + (g.ni == 0 && g.lead == 0 ? 0 : 1);
+    float yy0 = 6.f + (tab == 2 ? capH() : 0.f);   // top padding so the focus ring of the first row is never clipped
     for (int i = 0; i < g.n; ++i) {
         const Item* it = (i >= g.lead && i < g.lead + g.ni) ? &g_items[g.idx[i - g.lead]] : nullptr;
         g.hdr[i] = it ? groupOf(it->key) : nullptr;
@@ -905,6 +1117,14 @@ static void drawPanel(float dt) {
     yy += fy(ui::tabTrackH + 8);
     const float bodyTop = yy, bodyH = fy(bodyPx);
     clipBegin(x0, bodyTop, W, bodyH);
+    if (g_tab == 2) {   // which skin's colours this tab edits (ui-standards sec.12)
+        char cb[64]; sprintf_s(cb, "%s%s", TR("Cores do estilo: ", "Colors for: "), skinName(skinIndex()));
+        txt(cb, x0 + fx(20), bodyTop + fy(6 - g_scroll + 16), ui::tRow, ui::t1, 0, 1.f, g_fontTitle);
+        if (skinIs("nightrun")) {
+            txt(TR("Paleta fixa neste estilo.", "Fixed palette in this style."), x0 + fx(20), bodyTop + fy(6 - g_scroll + 44), 14.f, ui::t2, 0, 1.f);
+            txt(TR("RPM e marcha são estimados pela velocidade.", "RPM and gear are estimated from speed."), x0 + fx(20), bodyTop + fy(6 - g_scroll + 66), 14.f, ui::t3, 0, 1.f);
+        }
+    }
     for (int i = 0; i < n; ++i) {
         const bool cur = i == g_row, isAct = i == n - 1, isLead = i < lead;
         const Item* it = (!isAct && !isLead) ? &g_items[idx[i - lead]] : nullptr;
@@ -994,8 +1214,9 @@ static void drawPanel(float dt) {
                 txt("\xE2\x80\xB9", rx + fx(22), tcy, 24.f, ui::t2, 1, 1.f);
                 txt("\xE2\x80\xBA", rx + rw - fx(22), tcy, 24.f, ui::t2, 1, 1.f);
                 rrect(tcx - fx(48), tcy - fy(28), fx(96), fy(56), ui::bg0, 1.f, 8);
-                drawSkinThumb(int(it->num), tcx, tcy, fy(52.f));
+                if (tcy + fy(28) > bodyTop && tcy - fy(28) < bodyTop + bodyH) drawSkinThumb(int(it->num), tcx, tcy, fy(46.f));   // skipped when the row is scrolled out of the body; 46 px leaves room for the 2 px border
                 ring(tcx - fx(48), tcy - fy(28), fx(96), fy(56), ui::accent, 8, 2.f, 1.f);
+                { const float kx = tcx + fx(48) - fx(11), ky = tcy - fy(28) + fy(11); circle(kx, ky, 7, pc(ui::success, 1, g_pk)); tickMark(kx, ky, ui::onacc, 1.f); }   // current-skin check (ui-standards sec.12): 14 px badge, vector tick
                 txt(skinName(int(it->num)), tcx + fx(60), tcy - fy(12), 16.f, ui::t1, 0, 1.f, g_fontTitle);
                 txt(skinCaption(int(it->num)), tcx + fx(60), tcy + fy(10), 12.f, ui::t3, 0, 1.f);
                 for (int d = 0; d < g_nSkins; ++d) circle(rx + rw * .5f + fx(12.f * (float(d) - float(g_nSkins - 1) / 2.f)), rY + fy(80), 3, pc(d == int(it->num) ? ui::accent : ui::bd2, 1, g_pk));
@@ -1145,26 +1366,29 @@ static void updateAspect() {
     if (g_gameWnd && GetClientRect(g_gameWnd, &r) && r.bottom > 0) { g_asp = float(r.right) / float(r.bottom); g_pxH = float(r.bottom); }
 }
 // ---- dial skins: the dial is drawn through this table. Add a skin = add one entry here (+ its id to the "skin" item's option list); the menu adapts by itself.
-struct Skin { const char* id; const char* namePt; const char* nameEn; const char* capPt; const char* capEn; void (*draw)(float kmhShown, float kmhNum); };
+struct Skin { const char* id; const char* namePt; const char* nameEn; const char* capPt; const char* capEn; void (*draw)(float kmhShown, float kmhNum); float extent; /* design radius the thumbnail fits into the box */ };
 static const Skin kSkins[] = {
-    {"dusk", "Dusk", "Dusk", "Clássico · rosa e laranja", "Classic · pink & orange", drawDial},
+    {"dusk", "Dusk", "Dusk", "Clássico · rosa e laranja", "Classic · pink & orange", drawDial, 234.1f},
+    {"nightrun", "Nightrun", "Nightrun", "Conta-giros · azul neon", "Tachometer · neon blue", drawNightrun, 243.f},
 };
 static const int kSkinN = int(sizeof(kSkins) / sizeof(kSkins[0]));
 static const char* skinName(int i) { i = i < 0 ? 0 : i >= kSkinN ? kSkinN - 1 : i; return pt() ? kSkins[i].namePt : kSkins[i].nameEn; }
 static const char* skinCaption(int i) { i = i < 0 ? 0 : i >= kSkinN ? kSkinN - 1 : i; return pt() ? kSkins[i].capPt : kSkins[i].capEn; }
-static char g_skinOpts[160];
+static char g_skinOpts[256];   // "id|id|..." of kSkins; skinInit asserts it fits
 static void skinInit() {   // option list + range of the 'skin' item come from the table
     g_skinOpts[0] = 0;
-    for (int i = 0; i < kSkinN; ++i) { if (i) strcat_s(g_skinOpts, "|"); strcat_s(g_skinOpts, kSkins[i].id); }
+    for (int i = 0; i < kSkinN; ++i) { if (i) strcat_s(g_skinOpts, "|"); strcat_s(g_skinOpts, kSkins[i].id); }   // strcat_s aborts (never overflows) if the table outgrows the buffer
     Item* it = find("skin"); it->opts = g_skinOpts; it->mx = float(kSkinN - 1); g_nSkins = kSkinN;
 }
 static int skinIndex() { const int i = int(N("skin")); return i < 0 ? 0 : i >= kSkinN ? 0 : i; }
+static bool skinIs(const char* id) { return !strcmp(kSkins[skinIndex()].id, id); }
 static void layout();
 static void drawSkinThumb(int i, float cx, float cy, float diamFrac) {
-    const float scx = g_cx, scy = g_cy, ss = g_s, sa = g_alpha;   // borrow the dial globals, restore after
-    g_cx = cx; g_cy = cy; g_s = diamFrac / (2.f * L.R); g_alpha = 1.f;
-    kSkins[i < 0 || i >= kSkinN ? 0 : i].draw(40.f, 40.f);
-    g_cx = scx; g_cy = scy; g_s = ss; g_alpha = sa;
+    const float scx = g_cx, scy = g_cy, ss = g_s, sa = g_alpha; const bool st = g_thumb;   // borrow the dial globals, restore after
+    const Skin& k = kSkins[i < 0 || i >= kSkinN ? 0 : i];
+    g_cx = cx; g_cy = cy; g_s = diamFrac / (2.f * k.extent); g_alpha = 1.f; g_thumb = true;
+    k.draw(40.f, 40.f);
+    g_cx = scx; g_cy = scy; g_s = ss; g_alpha = sa; g_thumb = st;
 }
 static void layout() {
     g_S = fminf(1.5f, fmaxf(.67f, g_pxH / 1080.f));
@@ -1189,13 +1413,22 @@ static void drawGameToast() {
     drawGradient(x, y, w, h, 0xd0509eFF, 0xd0509eFF, 0, fy(14), fy(1.5f));
     drawTextFont(g_gameToast, x + fx(18), y + h * .5f - fy(16) * .62f, fy(16), 0xFFFFFFFF, 0, g_fontBig);
 }
+// saved skin id that no skin has (older/newer ini, typo): fall back to Dusk, tell the player once, write skin=dusk back (ui-standards sec.12)
+static bool skinFallbackCheck() {
+    char v[40];
+    if (configGetStringIn(g_ini, kSec, "skin", nullptr, v, sizeof v) < 0 || !v[0]) return false;
+    for (int i = 0; i < kSkinN; ++i) if (!_stricmp(v, kSkins[i].id)) return false;
+    Item& it = *find("skin"); it.num = 0.f; saveItem(it);
+    strcpy_s(g_gameToast, TR("Estilo indisponível, usando Dusk", "Style unavailable, using Dusk")); toastGame = 4.f;
+    return true;
+}
 static void scriptMain() {
     char dir[MAX_PATH];
     GetModuleFileNameA(g_module, dir, MAX_PATH);
     char* sl = strrchr(dir, '\\'); if (sl) *sl = 0;
     sprintf_s(g_ini, "%s\\DuskDial.ini", dir);
     skinInit();
-    loadAll();
+    loadAll(); skinFallbackCheck();
     {   // first run: write the file so the user can edit it
         char v[8];
         if (configGetStringIn(g_ini, kSec, "unit", nullptr, v, sizeof v) < 0) writeAll();
@@ -1207,6 +1440,8 @@ static void scriptMain() {
     g_fontBig = createFont("Segoe UI", 700, 0);
     g_fontTitle = createFont("Segoe UI", 800, 0); if (g_fontTitle < 0) g_fontTitle = g_fontBig;
     g_logoTex = createTextureFromPixels(kLockup2x, 248, 64);
+    g_fontNr = createFont("Bahnschrift", 700, 0); if (g_fontNr < 0) g_fontNr = 3;     // Nightrun numerals/gear; 3 = built-in Bahnschrift SemiBold SemiCondensed
+    g_fontNrM = createFont("Bahnschrift", 500, 0); if (g_fontNrM < 0) g_fontNrM = 3;
     if (g_fontBig < 0) g_fontBig = 0;
     dd::init(dd::defaultConfig(g_module, dir));
     logLine("DuskDial: running");
@@ -1215,7 +1450,7 @@ static void scriptMain() {
         const ULONGLONG now = GetTickCount64();
         const float dt = fminf(.05f, float(now - last) / 1000.f); last = now;
         if (!(tick++ % 120)) updateAspect();
-        if (configVersionIn(g_ini) != ver) { ver = configVersionIn(g_ini); loadAll(); }
+        if (configVersionIn(g_ini) != ver) { ver = configVersionIn(g_ini); loadAll(); skinFallbackCheck(); }
         readPad();
         dd::tick(); syncUpd();
         if (g_upd.toast && N("updNotify") > .5f && !g_open) { char b[80]; sprintf_s(b, TR("DuskDial %s disponível", "DuskDial %s available"), g_upd.newVer); logLine(b); dd::dismissToast(); toastGame = 4.f; strcpy_s(g_gameToast, b); }
@@ -1238,12 +1473,22 @@ static void scriptMain() {
         if (g_open) { panelInput(dt); if (g_padActive || g_openAge <= .4f) holdGamePad(g_module, nullptr, kPadAll); }
         const Ped me = PLAYER::PLAYER_PED_ID();
         const Vehicle car = PED::GET_VEHICLE_PED_IS_USING(me, FALSE);
-        float target = 0; bool show = false;
+        float target = 0; bool show = false, driving = false;
         // Only the driver sees the dial, and never during a cutscene (hidden while a cutscene is active
         // or the gameplay camera is not the rendering camera).
         const bool inCutscene = AUDIO::VI_IS_CUTSCENE_ACTIVE() || !CAM::IS_GAMEPLAY_CAM_RENDERING();
-        if (car.valid() && !inCutscene && VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, -1) == me) { target = ENTITY::GET_ENTITY_SPEED(car) * 3.6f; show = true; }
+        if (car.valid() && !inCutscene && VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, -1) == me) { target = ENTITY::GET_ENTITY_SPEED(car) * 3.6f; show = true; driving = true; }
         g_speedKmh = target;
+        {   // Nightrun RPM/gear model (speed-only estimate, nightrun_sim.h): stepped here, once per frame, only while that skin is selected and the player drives
+            static Vehicle simCar; static bool simOn; static nr::Probe probe;   // probe: native filter state (see nr::probe), per vehicle
+            if (driving && skinIs("nightrun")) {
+                const bool fresh = !simOn || car != simCar;
+                bool eng, rev;
+                nr::probe(probe, fresh, _UNNAMED::GET_IS_VEHICLE_ENGINE_RUNNING(car) != 0, VEHICLE::VI_IS_VEHICLE_REVERSING(car) != 0, target, dt, eng, rev);   // engine native is "inferred-high" in natives.h
+                if (fresh) { nr::reset(g_nr, target, eng); simCar = car; simOn = true; }   // new vehicle / first frame: start in the right gear
+                nr::step(g_nr, dt, target, rev, eng);
+            } else { simOn = false; probe = nr::Probe(); nr::reset(g_nr, 0.f, true); }   // not driving (panel preview, other skin): idle, gear 1
+        }
         if (g_open) show = true;  // preview while editing
         shown += (target - shown) * fminf(1.f, N("smooth") * dt);
         if (show) {
