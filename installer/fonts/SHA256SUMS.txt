@@ -1,0 +1,3 @@
+f3808adfb92a0262d770ea53e02889500f1d4fc2e2b7535330beb1cfde83c9bd  Nunito-Bold.ttf
+fc1c3c45e6d0a2edb285b04f3f311c3f2de28cf4b2cca485db6e05e12fb5a70d  Nunito-ExtraBold.ttf
+580df76c95a1ec5ab878ceb25bb3d85c6a076804e9c970c8c6972aea775fdf65  OFL.txt
