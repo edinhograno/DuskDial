@@ -903,12 +903,12 @@ static void panelInput(float dt) {
     if (g_row >= n) g_row = 0;
     if (n == 0) return;
     if (g_row < lead) {  // updates action row: [Verificar agora] [Atualizar agora]
+        if (g_upd.state != U_AVAILABLE) g_actCol = 0;   // after an install only [Fechar] is offered: a live plugin reload can crash the game when another mod is still running
         if (a.left) g_actCol = 0;
-        if (a.right) g_actCol = (g_upd.state == U_AVAILABLE || g_upd.state == U_READY || g_upd.state == U_ROLLED) ? 1 : 0;
+        if (a.right) g_actCol = g_upd.state == U_AVAILABLE ? 1 : 0;
         if (a.enter) {
             if (g_upd.state == U_DOWNLOADING) toast(TR("Download em andamento", "Download in progress"), 'i');
             else if (g_actCol == 1 && g_upd.state == U_AVAILABLE) { if (!g_upd.canInstall) toast(TR("Atualização sem chave de assinatura: instalação bloqueada", "Update has no signing key: install blocked"), 'e'); else { g_dlg = 3; g_dlgF = 0; } }
-            else if (g_actCol == 1 && (g_upd.state == U_READY || g_upd.state == U_ROLLED)) { g_dlg = 4; g_dlgF = 0; }
             else if (g_upd.state == U_FAILED && g_upd.canCheck == false) toast(TR("Aguarde antes de tentar de novo", "Wait before trying again"), 'i');
             else if (g_actCol == 0 && (g_upd.state == U_READY || g_upd.state == U_ROLLED)) g_relClosed = true;
             else updCheck();
@@ -1064,7 +1064,7 @@ static void updStatus(char* out, size_t cap, unsigned* rgb) {
     case U_AVAILABLE: _snprintf_s(out, cap, _TRUNCATE, TR("Nova versão %s disponível", "New version %s available"), g_upd.newVer); *rgb = ui::accent2; break;
     case U_DOWNLOADING: _snprintf_s(out, cap, _TRUNCATE, TR("Baixando… %d%%", "Downloading… %d%%"), int(g_upd.progress * 100)); *rgb = ui::accent; break;
     case U_VERIFYING: strncpy_s(out, cap, TR("Verificando integridade…", "Verifying integrity…"), _TRUNCATE); *rgb = ui::accent; break;
-    case U_READY: _snprintf_s(out, cap, _TRUNCATE, TR("%s instalada. Reinicie o jogo ou recarregue agora.", "%s installed. Restart the game or reload now."), g_upd.newVer[0] ? g_upd.newVer : "Update"); *rgb = ui::success; break;
+    case U_READY: _snprintf_s(out, cap, _TRUNCATE, TR("%s instalada. Reinicie o jogo para aplicar.", "%s installed. Restart the game to apply."), g_upd.newVer[0] ? g_upd.newVer : "Update"); *rgb = ui::success; break;
     case U_FAILED: _snprintf_s(out, cap, _TRUNCATE, TR("Falha: %s. Nada foi alterado.", "Failed: %s. Nothing was changed."), g_upd.reason); *rgb = ui::danger; break;
     case U_ROLLED: _snprintf_s(out, cap, _TRUNCATE, TR("Revertido para %s", "Rolled back to %s"), g_upd.ver); *rgb = ui::accent2; break;
     case U_DISABLED: strncpy_s(out, cap, TR("Verificação automática desligada", "Automatic check is off"), _TRUNCATE); *rgb = ui::t3; break;
@@ -1268,13 +1268,13 @@ static void drawPanel(float dt) {
                 ly += 20;
             }
             const bool rel = g_upd.state == U_READY || g_upd.state == U_ROLLED;
-            const char* b0 = g_upd.state == U_DOWNLOADING ? TR("Cancelar", "Cancel") : rel ? TR("Fechar", "Close") : TR("Verificar agora", "Check now"), *b1 = rel ? TR("Recarregar agora", "Reload now") : TR("Atualizar agora", "Update now");
+            const char* b0 = g_upd.state == U_DOWNLOADING ? TR("Cancelar", "Cancel") : rel ? TR("Fechar", "Close") : TR("Verificar agora", "Check now"), *b1 = TR("Atualizar agora", "Update now");
             const float by = rY + fy(ly), bw0 = getTextWidth(b0, fy(14.f)) + fx(40), bw1 = getTextWidth(b1, fy(14.f)) + fx(40);
             const bool avail = g_upd.state == U_AVAILABLE || g_upd.state == U_FAILED || rel;
             rrect(rx + fx(16), by, bw0, fy(40), avail ? ui::s3 : ui::cream, 1.f, 999);
             if (avail) ring(rx + fx(16), by, bw0, fy(40), ui::bd2, 999, 1.f, 1.f);
             txt(b0, rx + fx(16) + bw0 * .5f, by + fy(20), 14.f, avail ? ui::t1 : ui::onacc, 1, 1.f);
-            if (g_upd.state == U_AVAILABLE || rel) { rrect(rx + fx(24) + bw0, by, bw1, fy(40), ui::cream, 1.f, 999); txt(b1, rx + fx(24) + bw0 + bw1 * .5f, by + fy(20), 14.f, ui::onacc, 1, 1.f); }
+            if (g_upd.state == U_AVAILABLE) { rrect(rx + fx(24) + bw0, by, bw1, fy(40), ui::cream, 1.f, 999); txt(b1, rx + fx(24) + bw0 + bw1 * .5f, by + fy(20), 14.f, ui::onacc, 1, 1.f); }
             if (g_upd.last[0]) { char lc[64]; dd_fmt(lc, "%s%s", TR("Última verificação: ", "Last check: "), g_upd.last); txt(lc, rx + fx(16), rY + fy(rh - 18), 14.f, ui::t3, 0, 1.f); }
             if (cur) { const float fxp = g_actCol == 0 ? rx + fx(16) : rx + fx(24) + bw0, fw = g_actCol == 0 ? bw0 : bw1;
                 ring(fxp - fx(2), by - fy(2), fw + fx(4), fy(44), 0xffffff, 22, 2.f, 1.f); ring(fxp - fx(4), by - fy(4), fw + fx(8), fy(48), ui::accent, 24, 2.f, 1.f); }
