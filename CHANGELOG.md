@@ -4,6 +4,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+### Added
+- **Show speedometer** switch, first row of the General tab: turns the dial off in the game without removing the plugin. The panel still opens (Page Up) with the preview, so it can be turned back on. Saved as `enabled=` in `DuskDial.ini`; on by default.
+
 ## [0.2.1] - 2026-12-28
 ### Added
 - Third dial style **Coastline**: minimal sunset arc with a large speed number. A gear digit (1-6, N, R) follows the estimated gear and can be switched off in the panel.
@@ -39,7 +43,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Update card in the settings panel: status text is lilac and the success state uses a drawn check mark.
 - Panel header: logo and wordmark are optically centred.
 
-[Unreleased]: https://github.com/edinhograno/DuskDial/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/edinhograno/DuskDial/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/edinhograno/DuskDial/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/edinhograno/DuskDial/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/edinhograno/DuskDial/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/edinhograno/DuskDial/releases/tag/v0.1.0

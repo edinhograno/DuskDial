@@ -66,6 +66,7 @@ struct Item {
 static const char* kTabs[4] = {"GENERAL", "POSITION", "COLORS", "CONTROLS"};
 static const char* kAnchors = "top-left|top-center|top-right|middle-left|center|middle-right|bottom-left|bottom-center|bottom-right";
 static Item g_items[] = {
+    {"enabled", "Show speedometer", 0, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},   // off = no dial in the game; the panel still opens so it can be turned back on (the preview stays while the panel is open)
     {"skin", "Skin", 0, K_ENUM, 0, 0, 1, "dusk", 0, 0, "", "dusk"},   // row hidden until kSkins has 2+ entries; options must list the ids of kSkins in order
     {"unit", "Unit", 0, K_ENUM, 0, 1, 1, "kmh|mph", 0, 0, "", "kmh"},
     {"showMph", "Second line (mph/km/h)", 0, K_BOOL, 0, 1, 1, nullptr, 1, 0, "", "1"},
@@ -730,7 +731,7 @@ static bool pt() { return N("lang") < .5f; }
 #define TR(p, e) (pt() ? (p) : (e))
 static const char* itemLabel(const Item& it) {
     struct L { const char* k; const char* p; const char* e; } t[] = {
-        {"unit", "Unidade", "Unit"}, {"showMph", "Linha secundária", "Second line"}, {"showGear", "Mostrar marcha", "Show gear"}, {"scale", "Escala", "Scale"}, {"opacity", "Opacidade", "Opacity"},
+        {"enabled", "Mostrar velocímetro", "Show speedometer"}, {"unit", "Unidade", "Unit"}, {"showMph", "Linha secundária", "Second line"}, {"showGear", "Mostrar marcha", "Show gear"}, {"scale", "Escala", "Scale"}, {"opacity", "Opacidade", "Opacity"},
         {"smooth", "Suavização da agulha", "Needle smoothing"}, {"ringW", "Espessura do anel", "Ring thickness"}, {"anchor", "Âncora", "Anchor"}, {"panAnchor", "Âncora do painel", "Panel anchor"}, {"panX", "Deslocamento X", "Offset X"}, {"panY", "Deslocamento Y", "Offset Y"},
         {"offX", "Deslocamento X", "Offset X"}, {"offY", "Deslocamento Y", "Offset Y"}, {"ringLow", "Anel baixo", "Ring low"}, {"ringMid", "Anel meio", "Ring mid"},
         {"ringHigh", "Anel alto", "Ring high"}, {"ringBase", "Anel base", "Ring base"}, {"fillLow", "Início", "Start"}, {"fillHigh", "Fim", "End"},
@@ -1697,7 +1698,7 @@ static void tuneForCar(Vehicle car, nr::Driver& drv) {   // new vehicle: this ca
 // The dial + panel of one frame. While the menu fade is at 0 NOTHING of the dial is emitted: a pause menu freezes the overlay on the last frame built, and that must be an empty one.
 static void drawDialFrame(bool driving, float shown, float target, float dt) {
     if (toastGame > 0 && !g_open && g_menuFade.f > .004f) drawGameToast();   // the toast hides with the dial (a game menu freezes the last frame)
-    if (!gate::dialVisible(driving, g_open)) return;   // driving, or the preview while the panel is open
+    if (!gate::dialVisible(driving && N("enabled") > .5f, g_open)) return;   // driving (with "Show speedometer" on), or the preview while the panel is open
     layout(); g_alpha *= g_menuFade.f;
     if (g_menuFade.f > .004f) kSkins[skinIndex()].draw(shown, target);
     if (g_open) drawPanel(dt);
